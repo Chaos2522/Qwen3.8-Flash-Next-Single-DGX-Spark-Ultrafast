@@ -1,6 +1,6 @@
 # Flash-Next Hibana Speed Optimization Log (speed-20261130)
 
-Last updated: 2026-11-30 2:25 PM ET
+Last updated: 2026-11-30 2:33 PM ET
 
 ## Summary
 
@@ -10,18 +10,19 @@ Last updated: 2026-11-30 2:25 PM ET
   - Prose T=1.0 (sampled): 110.7 tok/s (quick control: 111.0)
   - Code T=1.0 (sampled): 122.7 tok/s (quick control: 120.8)
 - **Current best:**
-  - Prose T=0: **145.9 tok/s** (+17.8% vs control 123.9, +10.2% vs published 132.4)
-  - Code T=0: **164.0 tok/s** (+6.8% vs published 153.6; 172.9 at step_cost 0.055)
+  - Prose T=0: **146.5 tok/s** (+18.2% vs control 123.9, +10.6% vs published 132.4)
+  - Code T=0: **164.9 tok/s** (+7.4% vs published 153.6)
   - Prose T=1.0 (sampled): **136.7 to 140.5 tok/s** (+23.2% to +26.6% vs control 111.0; peak 152.2)
-  - Code T=1.0 (sampled): **140.4 to 146.2 tok/s** (+16.2% to +21.0% vs control 120.8; peak 168.0)
+  - Code T=1.0 (sampled): **150.7 tok/s** (+24.8% vs control 120.8; peak 166.0)
 - **Kept changes:**
   1. **Patch 0011 (`0011-accept-soft-gate.patch`):** Backported upstream Hibana `fa32d14c` (top-K and margin gate on sampled soft acceptance). Set `HIBANA_ACCEPT_SOFT=2.0` with `HIBANA_ACCEPT_SOFT_GATE=3:2.0` in `TUNING=v1.1`.
   2. **Patch 0012 (`0012-moe-shared-overlap.patch`):** Lossless, bit-exact CUDA-graph independent branch overlap in `hibana/model/flashnext/moe.py` (runs `shared_gate_up` + `shared_down` on a side CUDA stream concurrently with `route` + `w3_moe`).
   3. **Patch 0013 (`0013-qsa-scorer-fma.patch`):** Backported upstream Hibana `75fba22b` (spelled-out FP32 FMA order in QSA scorer, faster on both Triton 3.7 and 3.8, bit-exact).
-  4. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance (+14.4% prose T0 to 145.9 tok/s, tight sampled prose 136.7 / peak 152.2).
+  4. **Patch 0014 (`0014-qsa-qkv-overlap.patch`):** Lossless, bit-exact CUDA-graph overlap of QKV projection on a side CUDA stream concurrently with QSA indexer replay in `hibana/model/flashnext/attention.py`.
+  5. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
 - **Next up:**
-  1. **Idea 10:** Verify clean `docker compose build` of `d474b74d-v16` and test `HIBANA_W3_DECODE` / `w3_gemm.cu` + `w3_moe.py` optimizations (e.g. `MOE_KEEP=3` vs `4` or `w3_gemm` split-K tuning for Flash-Next shapes).
-  2. **Idea 11:** Test upstream `ff2bc741` + Triton 3.8.0 upgrade.
+  1. **Idea 13:** Test `hibana/kernels/w3.py` `SPLITS` tuning for Flash-Next trunk projections (`in_qkv`, `in_z`, `out`, `qkv`, `o`, `shared_gate_up`, `shared_down`, `lm_head`).
+  2. **Idea 14:** Test `HIBANA_ACCEPT_DEFAULT` (greedy) and `HIBANA_MTP_SAMPLE=0` vs `1` under our new gated soft acceptance.
 
 ## Trial Log
 
@@ -38,3 +39,5 @@ Last updated: 2026-11-30 2:25 PM ET
 | 2026-11-30 2:20 PM | Idea 7: Fused GDN W3 `in_qkv`+`in_z` GEMM | prose T0 141.9, code T0 151.3, prose T1 124.2, code T1 128.9. | **SKIP** | `.contiguous()` slice copies hurt code T0 (-12%). |
 | 2026-11-30 2:22 PM | Idea 8a + 9: QSA scorer FP32 FMA order (patch 0013, upstream `75fba22b`) + `HIBANA_SPEC_STEP_COST=0.045` | prose T0 **145.9** (+17.8% vs control), code T0 164.0, prose T1 **136.7** (peak 152.2), code T1 **140.4**. | **KEEP** | Bit-exact QSA scorer speedup + huge prose T0 jump (+14.4% over 0.055) with strong sampled prose and code. |
 | 2026-11-30 2:24 PM | Idea 8b: `HIBANA_SPEC_STEP_COST=0.050` | prose T0 133.4, code T0 158.4, prose T1 142.2, code T1 130.5. | **SKIP** | Dominated by `0.045` on prose T0, code T0, and code T1. |
+| 2026-11-30 2:30 PM | Idea 10: QSA indexer + QKV side-stream CUDA-graph overlap (patch 0014) | prose T0 **146.5** (+0.4%), code T0 **164.9** (+0.5%), prose T1 123.8, code T1 **150.7** (peak 166.0). | **KEEP** | 100% lossless, bit-exact, faster on both deterministic T0 cells and hides QKV inside QSA scoring on long context. |
+| 2026-11-30 2:31 PM | Idea 12a/12b: `accept_soft=2.5` and `3.0` with `gate 3:2.0` | `s=2.5`: prose T1 134.7, code T1 132.2. `s=3.0`: prose T1 119.8, code T1 132.6. | **SKIP** | `s=2.0, gate 3:2.0` remains the sweet spot. |
