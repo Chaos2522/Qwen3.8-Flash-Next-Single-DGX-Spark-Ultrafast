@@ -48,7 +48,12 @@ Compare the v1.0.0 and v1.2.0 releases at `PROFILE=throughput PARALLEL=8 DRAFT_V
 
 The release images were built from the exact tags and carry separate lab tags. Both have the original 1 MP image cap. The server uses batch eight. The evaluator uses its default single scenario at a time, with `--hardmode` for the full 104-scenario suite and `--hardmode-only` for the 35-scenario hard score. PTom08 used a local 4 MP patch on both releases and one Slovak decode prompt. The comparison here uses ten Slovak prompts. [v1.0.0 build](receipts/build-forum-v1.0.0.json) · [v1.2.0 build](receipts/build-forum-v1.2.0.json) · [PTom08's setup](https://forums.developer.nvidia.com/t/qwen3-8-flash-next-at-101-tok-s-on-one-dgx-spark-with-image-input-hibana-fast-docker-compose/389731?page=2)
 
-The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
+| Matched pair | Full score, v1.0.0 / v1.2.0 | Hard score | English tok/s | Slovak tok/s | Receipts |
+|---|---|---|---|---|---|
+| 1 | 85 / 87 | 79 / 81 | 93.95 / 94.63 | 64.25 / 64.56 | [v1.0.0](receipts/throughput-v1.0.0-1/) · [v1.2.0](receipts/throughput-v1.2.0-1/) |
+| 2 | 85 / 87 | 79 / 81 | 93.91 / 95.07 | 64.32 / 65.00 | [v1.0.0](receipts/throughput-v1.0.0-2/) · [v1.2.0](receipts/throughput-v1.2.0-2/) |
+
+The raw reports for both pairs agree on the benchmark build, ordered scenario list, and configuration fingerprint within each suite. All four runs triggered the benchmark's safety gate in both suites. The third pair is underway.
 
 After all six release runs, `python3 bench/forum-followups-20261129/summarize_trials.py throughput` checks the run settings, memory floor, gateway restoration, and coverage before reporting release medians, spread, and the regression gate. [Receipt checker](summarize_trials.py)
 
