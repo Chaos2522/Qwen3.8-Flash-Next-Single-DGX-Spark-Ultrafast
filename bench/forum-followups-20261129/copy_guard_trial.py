@@ -17,6 +17,8 @@ SETUPS = {
     "baseline": ("d474b74d-v8", "recipe", "bench-guard-v8.py"),
     "candidate": ("d474b74d-v12", "recipe-v12", "bench-guard-v12.py"),
 }
+SLIDE_START = re.compile(r"!\[Slide\b")
+SLIDE_LINK = re.compile(r"!\[Slide \d+\]\(http://host/kb/media/file/[a-f0-9]{32}/images/slide\d+-1\.png\)")
 
 
 def copy_cases():
@@ -80,8 +82,7 @@ def worker(name, trial):
                 guard_stop = request_id in cut_events(name)
                 matches = sum(min(expected.count(item), reply.count(item)) for item in set(expected))
                 partial = case == "slides" and any(
-                    not re.fullmatch(r"!\[Slide \d+\]\(http://host/kb/media/file/[a-f0-9]{32}/images/slide\d+-1\.png\)", line.strip())
-                    for line in reply.splitlines() if line.strip().startswith("![Slide ")
+                    SLIDE_LINK.match(reply, start.start()) is None for start in SLIDE_START.finditer(reply)
                 )
                 digest = hashlib.sha256(reply.encode()).hexdigest()
                 row = {"case": case, "repeat": repeat + 1, "seed": 42 + repeat, "expected": len(expected),

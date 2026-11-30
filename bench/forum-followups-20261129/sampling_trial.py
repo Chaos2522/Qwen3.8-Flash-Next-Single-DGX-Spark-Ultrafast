@@ -68,9 +68,13 @@ def worker(name, mode, trial):
         ("repeat_no_temperature_retry", chat_path, retry, defaults),
         ("chat_omitted", chat_path, openai, defaults),
         ("chat_explicit", chat_path, {**openai, "temperature": 0, "top_p": 1}, [0, 1]),
+        ("chat_temperature_only", chat_path, {**openai, "temperature": 0}, [0, defaults[1]]),
+        ("chat_top_p_only", chat_path, {**openai, "top_p": 0.79}, [defaults[0], 0.79]),
         ("chat_nested", chat_path, {**openai, "sampling_params": {"temperature": 0, "top_p": 0.66}}, [0, 0.66]),
         ("messages_omitted", messages_path, base, defaults),
         ("messages_explicit", messages_path, {**base, "temperature": 0, "top_p": 0.79}, [0, 0.79]),
+        ("messages_temperature_only", messages_path, {**base, "temperature": 0}, [0, defaults[1]]),
+        ("messages_top_p_only", messages_path, {**base, "top_p": 0.79}, [defaults[0], 0.79]),
     ]
     for case, url, payload, expected in cases:
         before = len(observed(name))

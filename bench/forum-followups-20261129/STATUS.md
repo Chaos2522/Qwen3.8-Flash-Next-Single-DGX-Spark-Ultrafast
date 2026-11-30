@@ -56,6 +56,8 @@ Add `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` for omitted fields on the OpenAI a
 
 The live test uses the 98,304-token draft shortlist and forces host-side acceptance. It sends the no-temperature agent request first after startup, repeats it, and checks that both requests complete speculative rounds. [v1.1.1 release notes](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/releases/tag/v1.1.1)
 
+The CPU validation passed 4 startup setting cases, 4 invalid-input cases, and 7 request precedence cases. The live suite includes requests that supply just one sampling field on each API. [CPU validation](receipts/sampling-cpu-preflight.json)
+
 ## Repetition guard
 
 Reproduce the long tool-result link and six-line path cases before changing the visible-text thresholds. Compare with the initial 8/12/0.30 settings, separate natural stops from guard stops, and screen for actual repeat cycles and tool-call completion. [Issue #18](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
