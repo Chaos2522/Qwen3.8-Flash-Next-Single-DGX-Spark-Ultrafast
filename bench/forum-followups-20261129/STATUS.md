@@ -38,6 +38,8 @@ Compare exact field match, per-page prefill, available system memory, and 512-to
 
 The receipts report engine-prefill time and client time to first token separately. Client timing includes image processing. Exact field scoring strips surrounding whitespace and normalizes Unicode to NFC. The receipt accuracy denominator counts only labeled fields. The runs kept all other settings fixed. [1 MP per-request results](receipts/vision-1mp/requests.jsonl) · [4 MP per-request results](receipts/vision-4mp/requests.jsonl)
 
+The extra labeled receipt field came from the 20 images above 1 MiPx. The 20 smaller images scored 28/38 at both caps. Startup planned 1,456,230 KV pages and 119 recurrent state slots at 4 MP, down from 1,525,409 and 125 at 1 MP. The larger workspace trades pool capacity for image detail. [Pool receipts](receipts/vision-pools.json)
+
 The first restore attempt used Compose start and hit a stale Docker network. The existing gateway launcher restored the same v7 service and [returned text](receipts/vision-1mp/restoration.json). Subsequent trials restore through the gateway launcher.
 
 ## Throughput regression
