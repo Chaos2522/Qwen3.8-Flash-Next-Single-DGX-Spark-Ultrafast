@@ -24,3 +24,4 @@ time_eastern	task	image	settings	metric	result	decision
 2026-11-30 12:22 AM EST	throughput	forum-v1.2.0	batch 8; full vocabulary; release repeat 1	full; hard; English tok/s; Slovak tok/s; minimum available host memory	87; 81; 94.63; 64.56; 15613384 KiB	Valid matched release repeat
 2026-11-30 12:22 AM EST	candidate	d474b74d-v12	exact staged v12 recipe	build exit; minimum available host memory	0; 15552700 KiB	Built candidate
 2026-11-30 12:26 AM EST	sampling	d474b74d-v12	defaults unset; 98304 draft vocabulary; host acceptance; 11 requests	matching cases; no-temperature speculative rounds; minimum available host memory	11/11; [30, 31]; 15724968 KiB	Sampling gate passed
+2026-11-30 12:29 AM EST	sampling	d474b74d-v12	temperature 0.37; top-p 0.73; 98304 draft vocabulary; host acceptance; 11 requests	matching cases; no-temperature speculative rounds; minimum available host memory	11/11; [27, 24]; 15602004 KiB	Sampling gate passed
