@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 03:09 AM Eastern.** v1.2.0 repeat 3 measured full/hard tool-eval scores 87/81 and English/Slovak decode 95.03/64.99 tok/s. The v7 gateway returned text.
+**2026-11-30, 03:12 AM Eastern.** Final image smoke passed. [final-smoke-d474b74d-v12](receipts/final-smoke-d474b74d-v12/).
 
 [Forum thread, page 2, post #39](https://forums.developer.nvidia.com/t/qwen3-8-flash-next-at-101-tok-s-on-one-dgx-spark-with-image-input-hibana-fast-docker-compose/389731?page=2) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
