@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 11:15 PM Eastern.** The draft uses 4 MP by default after the accuracy and latency checks. Stock v7 returned text after the vision trial. Both release images built, and the first v1.0.0 throughput trial is running.
+**2026-11-29, 11:22 PM Eastern.** The 4 MP choice is recorded. The first v1.0.0 throughput trial finished its decode controls and is running the tool-eval suite. The matched v1.2.0 scores are still pending.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -47,6 +47,8 @@ The first restore attempt used Compose start and hit a stale Docker network. The
 Compare the v1.0.0 and v1.2.0 releases at `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`. Use the full and hard-mode tool-eval-bench v3.1 suites with thinking off, seed 42, and three trials. Compare temperature-zero 512-token English and ten Slovak decode prompts, with three repeats per prompt. Use matched settings to isolate any reproduced regression.
 
 The release images were built from the exact tags and carry separate lab tags. The server uses batch eight. The evaluator uses its default single scenario at a time, with `--hardmode` for the full suite and `--hardmode-only` for the hard score. [v1.0.0 build](receipts/build-forum-v1.0.0.json) · [v1.2.0 build](receipts/build-forum-v1.2.0.json)
+
+The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. The active Spark unit is `forum-throughput-v100-r1`, with raw reports under `~/experiments/forum-followups-20261129/receipts/forum-throughput-v1.0.0-1`. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
 
 ## Server temperature default
 
