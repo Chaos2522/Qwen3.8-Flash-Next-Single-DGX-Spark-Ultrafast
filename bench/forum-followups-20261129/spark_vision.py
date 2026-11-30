@@ -56,7 +56,7 @@ def write_receipt(path, payload):
         receipt.write("\n")
 
 
-def launch(name, trial, *, image, settings, recipe, server):
+def launch(name, trial, *, image, settings, recipe, server, torch_cache=None):
     cache = Path.home() / ".cache"
     (trial / "ssd").mkdir(mode=0o700)
     env = {
@@ -75,6 +75,8 @@ def launch(name, trial, *, image, settings, recipe, server):
     }
     if server is not None:
         mounts[server] = ("/opt/hibana/hibana/api/server.py", True)
+    if torch_cache is not None:
+        mounts[torch_cache] = ("/root/.cache/torch_extensions", False)
     args = ["docker", "run", "-d", "--name", name, "--init", "--gpus", "all",
             "--network", "host", "--ipc", "host", "--ulimit", "memlock=-1", "--ulimit", "stack=67108864"]
     for key, value in env.items():
