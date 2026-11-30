@@ -51,7 +51,9 @@ def replay(path, tokenizer_path=None):
         copies = copy_cases()
         path_lines = "\n".join(copies["path"][1]) + "\n"
         copied = (
-            ("slide_links", "\n".join(copies["slides"][1]) + "\n"),
+            ("same_document_slide_links", "\n".join(copies["slides"][1]) + "\n"),
+            ("same_document_numbered_slide_links", "Here are the slides:\n" +
+             "\n".join(f"{i}. {link}" for i, link in enumerate(copies["slides"][1], 1)) + "\n"),
             ("six_path_lines", path_lines),
             ("six_path_lines_with_preface", "Here are the paths:\n" + path_lines),
             ("six_path_lines_with_leading_newline", "\n" + path_lines),
@@ -65,6 +67,13 @@ def replay(path, tokenizer_path=None):
                 if change is not None or request.output_ids != ids:
                     raise AssertionError(f"guard cut {label} at {change} with chunk size {chunk}")
             cases[label] = {"tokens_preserved": len(ids)}
+
+        identical = (copies["slides"][1][0] + "\n") * 12
+        ids = tokenizer.encode(identical, add_special_tokens=False).ids
+        _, change = stream(ids[1:], initial=ids[:1])
+        if change is None or change["token"] != stop or change["out_tokens"] == len(ids):
+            raise AssertionError("guard missed a loop that repeats an identical link")
+        cases["repeated_identical_link"] = change
     return cases
 
 

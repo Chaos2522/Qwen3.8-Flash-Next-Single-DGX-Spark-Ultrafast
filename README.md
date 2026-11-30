@@ -212,7 +212,8 @@ Put overrides in `.env` (see `.env.example`).
 | `DEFAULT_TOP_P` | unset | Optional default for omitted top-p. Use a number in (0, 1]. Explicit request values win |
 | `HIBANA_THINK_GUARD` | profile's | `1` enables the repetition guard, `0` disables it. Fast v1.1 tuning enables it |
 | `HIBANA_TG_LONG_VIS_K` / `HIBANA_TG_LONG_VIS_HARD_K` / `HIBANA_TG_LONG_VIS_NOV_MAX` | `8` / `12` / `0.30` | Visible-text repetition counts and novelty threshold. Compose also forwards the other `HIBANA_TG_*` settings listed in `compose.yaml` |
-| `HIBANA_TG_SHORT_VIS_K` | `7` | Repeated short pattern count before the visible-text novelty check |
+| `HIBANA_TG_LONG_VIS_N` | `64` | Visible-text long pattern width in tokens. Longer patterns help distinguish links that share a URL prefix |
+| `HIBANA_TG_SHORT_VIS_K` / `HIBANA_TG_SHORT_VIS_WIN` | `7` / `256` | Repeated short pattern count and token window for the visible-text novelty check |
 | `DRAFT_VOCAB` | 98,304 (`v1.1*`), 131,072 (`stock`) | The drafter picks from the most common tokens (+3–10% on English and code in our tests); verification still uses the full vocabulary. Set `0` for mostly non-English text |
 | `DRAFT_HEAD_REPO` | `prestonlogan/Qwen3.8-Flash-Next-MTP-Draft-Head` | Hugging Face repo the download service fetches the distilled draft head from (SHA-256 checked) |
 | `MTP_QSA_GUIDE` | `1` (`v1.1*`) | Target-guided long-context draft attention. Set `0` to disable it |
@@ -231,7 +232,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies, SSD tier, logs |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v11` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v12` | Engine image tag |
 
 ## Quality and limits
 

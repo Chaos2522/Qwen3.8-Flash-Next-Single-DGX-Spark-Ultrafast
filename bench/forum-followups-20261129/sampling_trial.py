@@ -11,7 +11,7 @@ from spark_vision import GPU_LOCK, LAB_URL, SPRINT, recover, run_bench, write_re
 from vision_trial import request
 
 
-IMAGE = "hibana-flashnext-vision:d474b74d-v11"
+IMAGE = "hibana-flashnext-vision:d474b74d-v12"
 CONFIGURED = {"DEFAULT_TEMPERATURE": "0.37", "DEFAULT_TOP_P": "0.73"}
 TAG = "bench-effective-sampling "
 
@@ -118,7 +118,7 @@ def main():
                 if args.mode == "configured":
                     settings.update(CONFIGURED)
                 return run_bench(
-                    name, trial, image=IMAGE, settings=settings, recipe=SPRINT / "recipe-v11",
+                    name, trial, image=IMAGE, settings=settings, recipe=SPRINT / "recipe-v12",
                     server=SPRINT / "bench-sampling-server.py",
                     worker=[sys.executable, "-B", __file__, "worker", args.mode],
                 )

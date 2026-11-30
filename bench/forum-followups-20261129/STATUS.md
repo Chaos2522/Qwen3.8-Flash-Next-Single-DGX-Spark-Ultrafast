@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 11:22 PM Eastern.** The 4 MP choice is recorded. The first v1.0.0 throughput trial finished its decode controls and is running the tool-eval suite. The matched v1.2.0 scores are still pending.
+**2026-11-29, 11:38 PM Eastern.** The first v1.0.0 tool-eval suite is running. The guard now passes token replay with one document ID shared across 30 slides. The live generation and speed checks are pending.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -64,7 +64,9 @@ The candidate guard stopped a three-token cycle at 72 tokens and a 30-token cycl
 
 With the deployed tokenizer, the old long-pattern count stopped a perfect six-line path copy at token 125 of 300. The 8/12/0.30 candidate moved the cut to token 261, where the short-pattern count of six fired. Raising the short count to seven let the plain copy finish, but the periodic rule still stopped a prefaced copy at token 305 of 306. [Threshold diagnosis](receipts/guard-copy-threshold-diagnosis.json)
 
-The updated candidate requires seven short-pattern occurrences or seven periodic copies in visible prose. It preserved all 30 links and all six path lines with and without a preface at batches of 1, 2, 4, and 8 tokens. It still stopped the three-token and 30-token loops at 72 and 192 tokens and preserved both tool-call replays. The live generation and speed gates are pending. [Deployed-tokenizer replay](receipts/guard-copied-output-replay.json)
+The v11 candidate requires seven short-pattern occurrences or seven periodic copies in visible prose. It preserved all 30 links with different document IDs and all six path lines with and without a preface at batches of 1, 2, 4, and 8 tokens. It still stopped the three-token and 30-token loops at 72 and 192 tokens and preserved both tool-call replays. [Deployed-tokenizer replay](receipts/guard-copied-output-replay.json)
+
+With the same document ID in every URL, the original guard stopped at token 129 of 1,512 and v11 stopped at 577. v12 uses a 64-token long-pattern width and a 256-token short-pattern window for visible text. It preserved the complete shared-ID slide list and the six-line path, kept both short-loop stops, and still stopped a loop that copied the exact same link at token 345. The live test uses shared-ID slides and a temperature-zero path request. [Shared-document replay](receipts/guard-shared-document-replay.json) · [Issue #18 example](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
 
 ## Stale kernel locks
 

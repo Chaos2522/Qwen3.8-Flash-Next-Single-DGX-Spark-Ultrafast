@@ -16,7 +16,7 @@ from spark_vision import (
 from vision_trial import request
 
 
-IMAGE = "hibana-flashnext-vision:d474b74d-v11"
+IMAGE = "hibana-flashnext-vision:d474b74d-v12"
 FIRST = "forum-kernel-interrupted"
 RETRY = "forum-kernel-restart"
 TRIAL = SPRINT / "receipts/forum-kernel-lock"
@@ -57,7 +57,7 @@ def wait_for_compile(cache, result):
 
 def restart_server(cache, result):
     start = launch(RETRY, TRIAL, image=IMAGE, settings={"MAX_JOBS": "1"},
-                   recipe=SPRINT / "recipe-v11", server=None, torch_cache=cache / "torch_extensions")
+                   recipe=SPRINT / "recipe-v12", server=None, torch_cache=cache / "torch_extensions")
     deadline = time.monotonic() + 1200
     while time.monotonic() < deadline:
         available = available_kib()

@@ -15,14 +15,15 @@ from vision_trial import TEXT_PROMPT, chat, flush
 
 SETUPS = {
     "baseline": ("d474b74d-v8", "recipe", "bench-guard-v8.py"),
-    "candidate": ("d474b74d-v11", "recipe-v11", "bench-guard-v11.py"),
+    "candidate": ("d474b74d-v12", "recipe-v12", "bench-guard-v12.py"),
 }
 
 
 def copy_cases():
     numbers = range(1, 31)
+    document_id = hashlib.sha256(b"1").hexdigest()[:32]
     links = [
-        f"![Slide {i}](http://host/kb/media/file/{hashlib.sha256(str(i).encode()).hexdigest()[:32]}/images/slide{i}-1.png)"
+        f"![Slide {i}](http://host/kb/media/file/{document_id}/images/slide{i}-1.png)"
         for i in numbers
     ]
     rng = random.Random(1818)
@@ -71,7 +72,8 @@ def worker(name, trial):
         for case, (prompt, expected, budget) in cases.items():
             for repeat in range(10):
                 flush(LAB_URL)
-                reply, metrics = chat(LAB_URL, prompt, budget, temperature=None, seed=42 + repeat)
+                temperature = None if case == "slides" else 0
+                reply, metrics = chat(LAB_URL, prompt, budget, temperature=temperature, seed=42 + repeat)
                 if "request_id" not in metrics:
                     raise RuntimeError("guard request ID instrumentation is missing")
                 request_id = str(metrics["request_id"])
