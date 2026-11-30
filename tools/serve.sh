@@ -37,8 +37,8 @@ done
 # Hibana's own `fast` settings, the v1.0.0 behavior. Values already set in the environment win.
 tuning=${TUNING:-v1.1}
 case $tuning in
-  v1.1) accept=(HIBANA_ACCEPT_DEFAULT=3:2.0 HIBANA_ACCEPT_SOFT=0.35) ;;
-  v1.1-exact) accept=(HIBANA_ACCEPT_DEFAULT=exact HIBANA_ACCEPT_SOFT=0.0) ;;
+  v1.1) accept=(HIBANA_ACCEPT_DEFAULT=3:2.0 HIBANA_ACCEPT_SOFT=1.5 HIBANA_ACCEPT_SOFT_GATE=3:2.0) ;;
+  v1.1-exact) accept=(HIBANA_ACCEPT_DEFAULT=exact HIBANA_ACCEPT_SOFT=0.0 HIBANA_ACCEPT_SOFT_GATE=off) ;;
   stock) ;;
   *) echo "TUNING must be v1.1, v1.1-exact or stock (got $tuning)" >&2; exit 2 ;;
 esac
