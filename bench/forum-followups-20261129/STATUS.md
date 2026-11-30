@@ -2,7 +2,7 @@
 
 **2026-11-30, 01:31 AM Eastern.** v1.0.0 repeat 2 measured full/hard tool-eval scores 85/79 and English/Slovak decode 93.91/64.32 tok/s. The v7 gateway returned text.
 
-[Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
+[Forum thread, page 2, post #39](https://forums.developer.nvidia.com/t/qwen3-8-flash-next-at-101-tok-s-on-one-dgx-spark-with-image-input-hibana-fast-docker-compose/389731?page=2) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
 ## When to stop a trial
 
@@ -46,7 +46,7 @@ The first restore attempt used Compose start and hit a stale Docker network. The
 
 Compare the v1.0.0 and v1.2.0 releases at `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`. Use the full and hard-mode tool-eval-bench v3.1 suites with thinking off, seed 42, and three trials. Compare temperature-zero 512-token English and ten Slovak decode prompts, with three repeats per prompt. Use matched settings to isolate any reproduced regression.
 
-The release images were built from the exact tags and carry separate lab tags. The server uses batch eight. The evaluator uses its default single scenario at a time, with `--hardmode` for the full suite and `--hardmode-only` for the hard score. [v1.0.0 build](receipts/build-forum-v1.0.0.json) · [v1.2.0 build](receipts/build-forum-v1.2.0.json)
+The release images were built from the exact tags and carry separate lab tags. Both have the original 1 MP image cap. The server uses batch eight. The evaluator uses its default single scenario at a time, with `--hardmode` for the full 104-scenario suite and `--hardmode-only` for the 35-scenario hard score. PTom08 used a local 4 MP patch on both releases and one Slovak decode prompt. The comparison here uses ten Slovak prompts. [v1.0.0 build](receipts/build-forum-v1.0.0.json) · [v1.2.0 build](receipts/build-forum-v1.2.0.json) · [PTom08's setup](https://forums.developer.nvidia.com/t/qwen3-8-flash-next-at-101-tok-s-on-one-dgx-spark-with-image-input-hibana-fast-docker-compose/389731?page=2)
 
 The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
 
@@ -104,7 +104,7 @@ Both tool-message trials restored stock v7 through the gateway and recorded a te
 
 ### Draft reply for issue #18
 
-I reproduced the link cuts with a roughly 90,000-character tool result and 30 links that share a document ID. The updated guard completed all ten slide replies and all ten six-line path replies without cuts. In token replay it left both tool-call frames intact and still stopped the short and long repeat cycles. Median fast decode moved from 94.40 to 94.16 tok/s, within the run spread. The draft PR also forwards the guard controls through Compose. [Live comparison](receipts/guard-tool-summary.json) · [Replay](receipts/guard-shared-document-replay.json)
+I reproduced the link cuts with a roughly 90,000-character manual and 30 links that share a document ID. With the manual in one user message, the update removed all nine observed guard stops. One seed reached the 2,300-token test cap on both builds without copying a link. With the manual in a tool result and a 4,096-token cap, the update completed all ten slide replies and all ten six-line path replies without cuts. In token replay it left both tool-call frames intact and still stopped the short and long repeat cycles. Median fast decode moved from 94.40 to 94.16 tok/s, within the run spread. Compose now forwards the guard settings, including an explicit `HIBANA_THINK_GUARD=0`. [Single-message comparison](#repetition-guard) · [Tool-message comparison](receipts/guard-tool-summary.json) · [Replay](receipts/guard-shared-document-replay.json)
 
 ## Stale kernel locks
 
@@ -131,3 +131,13 @@ I reproduced the stale lock by killing the first PyTorch extension compile on a 
 ## Final image and stock restoration
 
 The final check uses the uninstrumented image and the recipe's default fast profile with vision enabled. Run `tools/check.py` and separate text, image, and tool-call requests. Record the running image ID, check outcomes, and the hashes of the check script and log. Then restore stock v7 through the gateway, confirm a text reply and verify that the lab is idle and the GPU lock has been released. The final check waits for the throughput decision so it runs against the image this PR will deliver. [Smoke runner](final_smoke.py)
+
+## Draft forum reply
+
+@PTom08 I tested the configurable cap on 40 CORD receipts and ten A4 pages rendered at 200 DPI. At 4 MP the model read 64 of 76 labeled receipt fields and 50 of 50 A4 fields, up from 63 and 48 at 1 MP. The field scores were identical across three repeats at each cap. Median A4 prefill rose from 0.42 to 1.23 seconds, the slowest request took 3.81 seconds, and the lowest available memory at 4 MP was 14.79 GiB. The draft uses 4 MP and a 3 GiB workspace, and includes the cap in the image cache key. Set `VISION_MAX_PIXELS=1048576` for the old cap. [Measurements](#vision-resolution)
+
+The throughput comparison is pending the remaining matched runs on the exact v1.0.0 and v1.2.0 releases. [Method and evidence](#throughput-regression)
+
+@jomark The draft adds `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P`. If you set them, they apply when the corresponding field is omitted. Explicit client values still win, including temperature zero. Leaving the settings unset keeps temperature 1.0 and top-p 0.95. The OpenAI and Anthropic checks passed, including the no-temperature agent request and its retry. [Sampling checks](#server-temperature-default)
+
+[Draft PR with measurements and settings](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/pull/20)
