@@ -1,5 +1,5 @@
 diff --git a/hibana/engine/rejection.py b/hibana/engine/rejection.py
-index 6b25768..37b15a9 100644
+index a4dabfc..37b15a9 100644
 --- a/hibana/engine/rejection.py
 +++ b/hibana/engine/rejection.py
 @@ -107,9 +107,11 @@ def _nucleus(probs: torch.Tensor, top_p: float, top_k: int) -> torch.Tensor:
@@ -16,85 +16,7 @@ index 6b25768..37b15a9 100644
  
  
  def verify_row(tokens, p, q, support, generator):
-@@ -141,7 +143,18 @@ def verify_row(tokens, p, q, support, generator):
-     return len(tokens), int(torch.multinomial(p[-1], 1, generator=generator))
- 
- 
--def verify_rows(tokens, p, q, support, generator, soft_scale: float = 1.0):
-+def soft_gated(p_y, law, gate):
-+    """Which drafts pass a sampled request's soft gate (top_k, margin), or None for no gate: the law (`law`, a row's
-+    target law on its candidates or the vocabulary, last dim) ranks the draft within its top top_k and
-+    log max(law) - log p_y <= margin, with p_y > 0. Ties with the draft do not count against its rank."""
-+    if gate is None:
-+        return None
-+    rank = (law > p_y.unsqueeze(-1)).sum(-1)
-+    gap = law.amax(-1).log() - p_y.log()
-+    return (p_y > 0) & (rank < gate[0]) & (gap <= gate[1])
-+
-+
-+def verify_rows(tokens, p, q, support, generator, soft_scale: float = 1.0, gate=None):
-     """Vectorized rejection sampling for one request without host syncs.
- 
-     Same acceptance rule as `verify_row` (accept y_j with probability
-@@ -155,10 +168,11 @@ def verify_rows(tokens, p, q, support, generator, soft_scale: float = 1.0):
-     sequential reference for a fixed seed; it is equal in distribution.
- 
-     With `soft_scale` = e^-s < 1 (SamplingParams.accept_soft s > 0) a drafted
--    token is also accepted when u * e^-s * q_j[y_j] < p_j[y_j]; the correction
--    at the first position failing both tests is the residual as before. The
--    third result marks accepted positions that only the relaxed rule accepted
--    ([k] bool)."""
-+    token is also accepted when u * e^-s * q_j[y_j] < p_j[y_j]; with `gate`
-+    (top_k, margin; SamplingParams.soft_gate) only a draft `soft_gated` passes
-+    gets that test. The correction at the first position failing both tests is
-+    the residual as before. The third result marks accepted positions that only
-+    the relaxed rule accepted ([k] bool)."""
-     k = tokens.shape[0]
-     idx = torch.arange(k, device=p.device)
-     if q is None:  # deterministic draft: acceptance p[y], residual p without y
-@@ -173,7 +187,11 @@ def verify_rows(tokens, p, q, support, generator, soft_scale: float = 1.0):
-     threshold = torch.where(q_y > 0, threshold, torch.zeros_like(threshold))
-     u = torch.rand(k, device=p.device, generator=generator)
-     exact = u < threshold
--    ok = exact | ((q_y > 0) & (u * soft_scale * q_y < p_y)) if soft_scale < 1 else exact  # a draft its law never gives: rejected
-+    ok = exact
-+    if soft_scale < 1:
-+        boosted = (q_y > 0) & (u * soft_scale * q_y < p_y)  # a draft its law never gives: rejected
-+        gated = soft_gated(p_y, p[:k], gate)
-+        ok = exact | (boosted if gated is None else boosted & gated)
-     prefix = torch.cumprod(ok.to(torch.int64), dim=0)
-     accepted = prefix.sum()
-     residual = corrected_distribution(p[:k], q_rows)
-@@ -231,7 +249,8 @@ def verify_batch(tokens, logits, params, generators, q=None, support=None, rng=N
-     the drafts' law: none (deterministic drafts, MTP: point masses) or q [B, k, W] on support [B, k, W] (DFlash2).
-     The same law as `distribution` (`candidate_laws`) and the same rule as `verify_rows` (accept y_j with
-     probability min(1, p_j[y_j] / q_j[y_j]); at the first rejection draw from max(p_j - q_j, 0); after k
--    acceptances draw the bonus from p_k; relaxed rows also accept y_j when u * e^-accept_soft * q_j[y_j] < p_j[y_j];
-+    acceptances draw the bonus from p_k; relaxed rows also accept y_j when u * e^-accept_soft * q_j[y_j] < p_j[y_j],
-+    only inside the request's soft gate when it has one (`soft_gated`);
-     the residual is positive only where p_j is, so it lives on p_j's candidates), for the whole batch at once and
-     on a few dozen candidates instead of the 248K-token vocabulary. Each row draws k + 1 uniforms from its own
-     generator (the k acceptance tests, then the correction by inverse CDF), so a row's result does not depend
-@@ -270,10 +289,16 @@ def verify_batch(tokens, logits, params, generators, q=None, support=None, rng=N
-     ok = exact
-     relaxed_rows = [p.relaxed and not p.greedy for p in params]
-     if any(relaxed_rows):
--        rule = _rows("rule", [[float(r), p.soft_scale] for p, r in zip(params, relaxed_rows)], dev)
--        boosted = u[:, :k] * rule[:, 1:] * (1.0 if q is None else q_y) < p_y  # accept_soft: u q < e^s p
-+        gates = [p.soft_gate if r else None for p, r in zip(params, relaxed_rows)]
-+        rule = _rows("rule", [[float(r), p.soft_scale, *(g or (0, 0.0))] for p, r, g in zip(params, relaxed_rows, gates)], dev)
-+        boosted = u[:, :k] * rule[:, 1:2] * (1.0 if q is None else q_y) < p_y  # accept_soft: u q < e^s p
-         if q is not None:
-             boosted = boosted & (q_y > 0)  # a draft its law never gives: rejected, as by the exact test
-+        if any(g is not None for g in gates):  # gated rows: only drafts inside the gate get e^s (top 0: no gate)
-+            rank = (law[:, :k] > p_y.unsqueeze(-1)).sum(-1)
-+            gap = law[:, :k].amax(-1).log() - p_y.log()
-+            inside = (p_y > 0) & (rank < rule[:, 2:3]) & (gap <= rule[:, 3:4])
-+            boosted = boosted & ((rule[:, 2:3] <= 0) | inside)
-         ok = exact | ((rule[:, :1] > 0) & boosted)  # rows not relaxed: exact
-     prefix = torch.cumprod(ok.to(torch.int64), dim=1)
-     accepted = prefix.sum(1)
-@@ -281,12 +306,14 @@ def verify_batch(tokens, logits, params, generators, q=None, support=None, rng=N
+@@ -304,12 +306,14 @@ def verify_batch(tokens, logits, params, generators, q=None, support=None, rng=N
      at = accepted.view(b, 1, 1).expand(b, 1, c)
      sel, sel_index = law.gather(1, at).squeeze(1), index.gather(1, at).squeeze(1)  # [B, C]
      rejected = (accepted < k).view(b, 1)
@@ -109,71 +31,3 @@ index 6b25768..37b15a9 100644
      cdf = sel.cumsum(-1)
      draw = torch.searchsorted(cdf, (u[:, k:] * cdf[:, -1:]).contiguous(), right=True).clamp_max(c - 1)
      correction = sel_index.gather(1, draw).squeeze(1)
-@@ -339,6 +366,12 @@ def sample_lattice(candidates, scores, params, generators):
-     return torch.stack(tokens, 1), torch.stack(laws, 1)
- 
- 
-+def gate_slots(p):
-+    """A sampled row's row_params[4:8] for kernels/sampled_verify.py: (gate top_k or 0, e^-accept_soft, gate margin, 0)."""
-+    gate = p.soft_gate if p.relaxed else None
-+    return (float(gate[0]) if gate else 0.0, p.soft_scale, gate[1] if gate else 0.0, 0.0)
-+
-+
- def _verify_fused(tokens, logits, params, rng, q, support):
-     """verify_batch through kernels/sampled_verify.py: one vocabulary top-k, then one program per row. None when a
-     row's top-k ties run past its candidates (the caller takes the candidate-law path)."""
-@@ -349,8 +382,8 @@ def _verify_fused(tokens, logits, params, rng, q, support):
-     c = min(logits.shape[-1], max((p.top_k for p in params if not p.greedy), default=1) + 64)
-     values, index = logits.topk(c, dim=-1)
-     row_params = sampling_rng.rows("verify-params", [[1.0, 1, 1.0, 0.0, 0.0, 0, 0, 0] if p.greedy else
--                                                     [max(p.temperature, 1e-6), p.top_k, p.top_p, float(p.relaxed), 0.0,
--                                                      p.soft_scale, 0, 0] for p in params], torch.float32, dev)
-+                                                     [max(p.temperature, 1e-6), p.top_k, p.top_p, float(p.relaxed),
-+                                                      *gate_slots(p)] for p in params], torch.float32, dev)
-     rng_t = sampling_rng.rows("verify-rng", rng, torch.int64, dev)
-     accepted, correction, flags, fit = verify_candidates(values, index, tokens, row_params, rng_t, q, support)
-     greedy = [p.greedy for p in params]
-diff --git a/hibana/kernels/sampled_verify.py b/hibana/kernels/sampled_verify.py
-index 150ad52..b231be7 100644
---- a/hibana/kernels/sampled_verify.py
-+++ b/hibana/kernels/sampled_verify.py
-@@ -4,7 +4,8 @@
- After one top-k over the vocabulary (the candidates, sorted), one program per request computes `distribution`'s law
- at every verified position (temperature, top-k with ties, the nucleus in candidate order), accepts drafted token j
- with probability min(1, p_j[y_j] / q_j[y_j]) (q a point mass for MTP's drafts, a law on its support for DFlash2's;
--relaxed rows, accept_soft s > 0, also accept y_j when u * e^-s * q_j[y_j] < p_j[y_j]), and draws the correction from
-+relaxed rows, accept_soft s > 0, also accept y_j when u * e^-s * q_j[y_j] < p_j[y_j]; a row with a soft gate, only
-+when its law ranks y_j within the gate's top k and log max(law) - log p_j[y_j] <= its margin), and draws the correction from
- max(p_a - q_a, 0) at the first rejection a, or the bonus from p_k, by inverse CDF. Uniforms are Philox draws at the
- request's (seed, offset + j) (engine/sampling_rng.py). A row whose top-k ties run past its candidates is flagged unfit.
- """
-@@ -25,6 +26,8 @@ def _verify(values, index, drafts, q, support, row_params, rng, accepted_out, co
-     top_p = tl.load(row_params + row * 8 + 2)
-     relaxed = tl.load(row_params + row * 8 + 3) > 0
-     soft_scale = tl.load(row_params + row * 8 + 5)  # e^-accept_soft on a relaxed row's uniform
-+    gate_top = tl.load(row_params + row * 8 + 4)  # the soft gate's top k, 0: no gate
-+    gate_margin = tl.load(row_params + row * 8 + 6)
-     seed = tl.load(rng + row * 2)
-     offset = tl.load(rng + row * 2 + 1).to(tl.int32)
-     u_last = tl.rand(seed, offset + K + c * 0)  # the correction / bonus uniform (broadcast)
-@@ -62,7 +65,10 @@ def _verify(values, index, drafts, q, support, row_params, rng, accepted_out, co
-                 q_at = tl.where(tokens == y, 1.0, 0.0)
-             u = tl.sum(tl.where(c == 0, tl.rand(seed, offset + j + c * 0), 0.0), 0)
-             exact = u < threshold
--            ok = exact | (relaxed & (q_y > 0) & (u * soft_scale * q_y < p_y))  # q_y 0: a draft its law never gives
-+            rank = tl.sum(tl.where(law > p_y, 1, 0), 0)
-+            gap = tl.log(tl.max(law, 0)) - tl.log(p_y)
-+            gated = (gate_top <= 0) | ((p_y > 0) & (rank.to(tl.float32) < gate_top) & (gap <= gate_margin))
-+            ok = exact | (relaxed & gated & (q_y > 0) & (u * soft_scale * q_y < p_y))  # q_y 0: a draft its law never gives
-             tl.store(flags_out + row * K + j, tl.where((alive > 0) & ok & (exact == 0), 1, 0).to(tl.int64))
-             reject = (alive > 0) & (ok == 0)
-             residual = tl.maximum(law - q_at, 0.0)
-@@ -85,7 +91,7 @@ def _verify(values, index, drafts, q, support, row_params, rng, accepted_out, co
- def verify_candidates(values, index, drafts, row_params, rng, q=None, support=None):
-     """values [B, K + 1, C] (the vocabulary top-k of the verify logits, descending), index [B, K + 1, C] their token
-     ids, drafts int64 [B, K], row_params float32 [B, 8] (temperature, top_k, top_p, 1 for a relaxed row else 0,
--    unused, e^-accept_soft), rng int64 [B, 2] (seed, offset), and the drafts' law q [B, K, W] on support [B, K, W] or None
-+    soft gate top k or 0, e^-accept_soft, soft gate margin, unused), rng int64 [B, 2] (seed, offset), and the drafts' law q [B, K, W] on support [B, K, W] or None
-     (point masses). Every row must have 0 < top_k <= C. Returns (accepted [B], correction [B], relaxed-only flags [B, K],
-     fit [B] int32: 0 where ties of the k-th value run past the candidates)."""
-     b, s, c = values.shape
