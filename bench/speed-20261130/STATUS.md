@@ -52,3 +52,4 @@ Last updated: 2026-11-30 3:10 PM ET
 | 2026-11-30 3:00 PM | Idea 24: `AcceptanceDepth(alpha=0.25)` | prose T0 121.4, code T0 144.6, prose T1 128.4, code T1 140.4. | **SKIP** | Too reactive; `alpha=0.1` is much better. |
 | 2026-11-30 3:03 PM | Idea 25a/25b: `HIBANA_SPEC_STEP_COST=0` (fixed 8) and `0.025` | `0`: prose T0 146.9, code T0 143.8, prose T1 118.2, code T1 133.5. `0.025`: 145.2 / 142.9 / 126.4 / 114.7. | **SKIP** | `0.045` clearly dominates on code T0 (165.6) and sampled prose/code. |
 | 2026-11-30 3:07 PM | Idea 26: `MTP_QSA_GUIDE_MIN_CONTEXT=32768` at 48K context | 48K T1: 134.0 vs 120.2 (+11.5%). 48K T0: 119.1 vs 134.7 (-11.5%). | **SKIP** | Mixed (helped sampled 48K, hurt greedy 48K); keep validated 65536 default. |
+| 2026-11-30 3:11 PM | Idea 27a/27b: `gate 4:2.0` at `s=2.0` and `s=1.5` | `s=2.0`: prose T1 124.0, code T1 **165.3** (peak 182.9). `s=1.5`: 116.3 / 154.2. | **SKIP** | Lower prose T1 than `3:2.0`, and `3:2.0` is tighter for quality. |
