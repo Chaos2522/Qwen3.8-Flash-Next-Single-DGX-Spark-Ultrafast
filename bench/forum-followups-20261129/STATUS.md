@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 11:48 PM Eastern.** v1.0.0 repeat 1 measured full/hard tool-eval scores 85/79 and English/Slovak decode 93.95/64.25 tok/s. The v7 gateway returned text.
+**2026-11-30, 12:22 AM Eastern.** v1.2.0 repeat 1 measured full/hard tool-eval scores 87/81 and English/Slovak decode 94.63/64.56 tok/s. The v7 gateway returned text.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
