@@ -1,6 +1,6 @@
 # Flash-Next Hibana Speed Optimization Log (speed-20261130)
 
-Last updated: 2026-11-30 3:10 PM ET
+Last updated: 2026-11-30 3:18 PM ET
 
 ## Summary
 
@@ -9,21 +9,22 @@ Last updated: 2026-11-30 3:10 PM ET
   - Code T=0: 153.6 tok/s (v1.2.0 release notes: 166.3; quick control: 167.9)
   - Prose T=1.0 (sampled): 110.7 tok/s (quick control: 111.0)
   - Code T=1.0 (sampled): 122.7 tok/s (quick control: 120.8)
-- **Current best (clean `d474b74d-v18`, shippable via `docker compose up -d --build`):**
-  - Prose T=0: **146.2 to 146.5 tok/s** (+18.0% vs control 123.9, +10.4% vs published 132.4)
-  - Code T=0: **165.6 tok/s** (+7.8% vs published 153.6)
-  - Prose T=1.0 (sampled): **132.9 to 140.5 tok/s** (+19.7% to +26.6% vs control 111.0; peak 152.2)
-  - Code T=1.0 (sampled): **137.7 to 150.7 tok/s** (+14.0% to +24.8% vs control 120.8; peak 166.0)
+- **Current best (clean `d474b74d-v19`, shippable via `docker compose up -d --build`):**
+  - Prose T=0: **146.8 tok/s** (+18.5% vs control 123.9, +10.9% vs published 132.4)
+  - Code T=0: **165.7 tok/s** (+7.9% vs published 153.6)
+  - Prose T=1.0 (sampled): **140.5 tok/s** (+26.6% vs control 111.0; runs 111.7, 140.5, 141.6)
+  - Code T=1.0 (sampled): **137.3 to 150.7 tok/s** (+13.7% to +24.8% vs control 120.8; peak 166.0)
   - 4 requests T=0: **329.4 tok/s total** (+11.2% vs published 296.3)
   - 4 requests T=1.0 (sampled): **260.8 tok/s total** (+27.2% vs published 205.0)
   - `tools/check.py`: all checks passed (thinking, tool calls, streaming, Dutch, image input), speed **209.1 tok/s** (743 tokens in 3.6 s).
-- **Kept changes (all in `d474b74d-v18`):**
+- **Kept changes (all in `d474b74d-v19`):**
   1. **Patch 0011 (`0011-accept-soft-gate.patch`):** Backported upstream Hibana `fa32d14c` (top-K and margin gate on sampled soft acceptance). Set `HIBANA_ACCEPT_SOFT=2.0` with `HIBANA_ACCEPT_SOFT_GATE=3:2.0` in `TUNING=v1.1`.
   2. **Patch 0012 (`0012-moe-shared-overlap.patch`):** Lossless, bit-exact CUDA-graph independent branch overlap in `hibana/model/flashnext/moe.py` (runs `shared_gate_up` + `shared_down` on a side CUDA stream concurrently with `route` + `w3_moe`).
   3. **Patch 0013 (`0013-qsa-scorer-fma.patch`):** Backported upstream Hibana `75fba22b` (spelled-out FP32 FMA order in QSA scorer, faster on both Triton 3.7 and 3.8, bit-exact).
   4. **Patch 0014 (`0014-qsa-qkv-overlap.patch`):** Lossless, bit-exact CUDA-graph overlap of QKV projection on a side CUDA stream concurrently with QSA indexer replay in `hibana/model/flashnext/attention.py`.
   5. **Patch 0015 (`0015-rounding-rejection-fix.patch`):** Backported upstream Hibana `432311a3` (sampled verification rounding-rejection correction fix, improves sampled output quality at zero speed cost).
-  6. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
+  6. **Patch 0016 (`0016-gdn-conv-overlap.patch`):** Lossless, bit-exact CUDA-graph overlap of GDN `in_z` and `in_ba` projections on a side CUDA stream concurrently with `verify_convolve` in all 36 GDN layers.
+  7. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
 - **Next up:**
   1. Audit `hibana/model/flashnext/model.py` (`layer.forward`) and `hibana/kernels/csrc/w3_gemm.cu` for further lossless CUDA-graph or kernel wins.
 
@@ -56,3 +57,4 @@ Last updated: 2026-11-30 3:10 PM ET
 | 2026-11-30 3:07 PM | Idea 26: `MTP_QSA_GUIDE_MIN_CONTEXT=32768` at 48K context | 48K T1: 134.0 vs 120.2 (+11.5%). 48K T0: 119.1 vs 134.7 (-11.5%). | **SKIP** | Mixed (helped sampled 48K, hurt greedy 48K); keep validated 65536 default. |
 | 2026-11-30 3:11 PM | Idea 27a/27b: `gate 4:2.0` at `s=2.0` and `s=1.5` | `s=2.0`: prose T1 124.0, code T1 **165.3** (peak 182.9). `s=1.5`: 116.3 / 154.2. | **SKIP** | Lower prose T1 than `3:2.0`, and `3:2.0` is tighter for quality. |
 | 2026-11-30 3:14 PM | Idea 28: `HIBANA_SPEC_DEPTHS=2:8,4:7` on 4-request concurrent | 4 req T1.0: 255.7 (vs 260.8). 4 req T0: 261.1 (vs 329.4). | **SKIP** | Default `2:7,4:6` clearly wins on 4-request concurrency. |
+| 2026-11-30 3:17 PM | Idea 29: GDN `in_z` + `in_ba` side-stream CUDA-graph overlap with `verify_convolve` (patch 0016) | prose T0 **146.8** (+0.4%, peak 148.6), code T0 **165.7** (peak 167.2), prose T1 **140.5** (+26.6% vs control), code T1 137.3. | **KEEP** | 100% lossless, bit-exact, new high on both deterministic T0 cells across all 36 GDN layers. |

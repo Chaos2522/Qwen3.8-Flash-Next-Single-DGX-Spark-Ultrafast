@@ -87,6 +87,10 @@ RUN git apply /opt/patches/0014-qsa-qkv-overlap.patch \
 # 0015: draw a rounding rejection's correction from the target (upstream 432311a3, sampled verification quality fix).
 RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
     && .venv/bin/python -m compileall -q hibana/engine/rejection.py hibana/kernels/sampled_verify.py
+# 0016: overlap GDN in_z and in_ba projections on a side CUDA stream concurrently with verify_convolve inside CUDA graphs.
+RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
+    && grep -q 'HIBANA_GDN_CONV_OVERLAP' hibana/model/flashnext/gdn.py \
+    && .venv/bin/python -m compileall -q hibana/model/flashnext/gdn.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
