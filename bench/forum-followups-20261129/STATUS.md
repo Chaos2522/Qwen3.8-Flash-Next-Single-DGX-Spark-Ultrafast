@@ -127,3 +127,7 @@ The trial used a separate cache and stock v7 went back through the gateway launc
 ### Draft reply for issue #19
 
 I reproduced the stale lock by killing the first PyTorch extension compile on a Spark. The restart named the extension in its log, removed the abandoned lock, rebuilt the library, and answered a text request. A second container tried the same recovery while the first compiler was alive and the lock stayed in place. The fix and test receipts are in the draft PR. [Interrupted compile and restart](receipts/kernel-lock-2/kernel-lock.json)
+
+## Final image and stock restoration
+
+The final check uses the uninstrumented image and the recipe's default fast profile with vision enabled. Run `tools/check.py` and separate text, image, and tool-call requests. Record the running image ID, check outcomes, and the hashes of the check script and log. Then restore stock v7 through the gateway, confirm a text reply and verify that the lab is idle and the GPU lock has been released. The final check waits for the throughput decision so it runs against the image this PR will deliver. [Smoke runner](final_smoke.py)
