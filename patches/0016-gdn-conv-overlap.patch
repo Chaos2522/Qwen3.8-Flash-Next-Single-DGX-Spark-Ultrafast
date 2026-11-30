@@ -1,5 +1,24 @@
+diff --git a/hibana/kernels/w3.py b/hibana/kernels/w3.py
+index 249ce16..348de95 100644
+--- a/hibana/kernels/w3.py
++++ b/hibana/kernels/w3.py
+@@ -317,11 +317,12 @@ def wide_for(n: int, k: int, m: int) -> tuple[int, int] | None:
+ 
+ 
+ def _workspace(device: torch.device, floats: int, blocks: int) -> tuple[torch.Tensor, torch.Tensor]:
+-    ws, counters = _WORKSPACE.get(device, (None, None))
++    key = (device, torch.cuda.current_stream(device).cuda_stream) if device.type == "cuda" else device
++    ws, counters = _WORKSPACE.get(key, (None, None))
+     if ws is None or ws.numel() < floats or counters.numel() < blocks:
+         ws = torch.empty(max(floats, 8 << 20), dtype=torch.float32, device=device)
+         counters = torch.zeros(max(blocks, 4096), dtype=torch.int32, device=device)
+-        _WORKSPACE[device] = (ws, counters)
++        _WORKSPACE[key] = (ws, counters)
+     return ws, counters
+ 
+ 
 diff --git a/hibana/model/flashnext/gdn.py b/hibana/model/flashnext/gdn.py
-index 1d31d31..5f0313e 100644
+index 1d31d31..762dead 100644
 --- a/hibana/model/flashnext/gdn.py
 +++ b/hibana/model/flashnext/gdn.py
 @@ -4,8 +4,18 @@ and a sigmoid output gate (`output_gate_type`)."""
@@ -34,13 +53,13 @@ index 1d31d31..5f0313e 100644
 +        from hibana.model.gdn import _window, window_verify, gdn_verify, fused_sigmoid_gating_delta_rule_update
 +        flat = x.reshape(-1, x.shape[-1]).contiguous()
 +        xq, xs = w3.quant_groups(flat)
-+        mixed_qkv = w3.w3_linear(xq, self.in_qkv.w3, xs).reshape(*x.shape[:-1], self.in_qkv.out_features)
 +        main = torch.cuda.current_stream(x.device)
 +        side = _get_gdn_z_stream(x.device)
 +        side.wait_stream(main)
 +        with torch.cuda.stream(side):
 +            z = w3.w3_linear(xq, self.in_z.w3, xs).reshape(*x.shape[:-1], self.in_z.out_features)
 +            b, a = self._project_ba(x)
++        mixed_qkv = w3.w3_linear(xq, self.in_qkv.w3, xs).reshape(*x.shape[:-1], self.in_qkv.out_features)
 +        s_len = ctx.verify_steps
 +        ragged = ctx.verify_rows_seq is not None
 +        conv_states = ctx.state_pool.conv[self.layer_id]

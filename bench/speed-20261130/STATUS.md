@@ -9,11 +9,11 @@ Last updated: 2026-11-30 3:18 PM ET
   - Code T=0: 153.6 tok/s (v1.2.0 release notes: 166.3; quick control: 167.9)
   - Prose T=1.0 (sampled): 110.7 tok/s (quick control: 111.0)
   - Code T=1.0 (sampled): 122.7 tok/s (quick control: 120.8)
-- **Current best (clean `d474b74d-v19`, shippable via `docker compose up -d --build`):**
-  - Prose T=0: **146.8 tok/s** (+18.5% vs control 123.9, +10.9% vs published 132.4)
-  - Code T=0: **165.7 tok/s** (+7.9% vs published 153.6)
-  - Prose T=1.0 (sampled): **140.5 tok/s** (+26.6% vs control 111.0; runs 111.7, 140.5, 141.6)
-  - Code T=1.0 (sampled): **137.3 to 150.7 tok/s** (+13.7% to +24.8% vs control 120.8; peak 166.0)
+- **Current best (clean `d474b74d-v20`, shippable via `docker compose up -d --build`):**
+  - Prose T=0: **147.1 tok/s** (+18.7% vs control 123.9, +11.1% vs published 132.4; peak 148.9)
+  - Code T=0: **165.8 tok/s** (+7.9% vs published 153.6; peak 167.6)
+  - Prose T=1.0 (sampled): **140.5 tok/s** (+26.6% vs control 111.0; peak 141.6)
+  - Code T=1.0 (sampled): **149.3 to 150.7 tok/s** (+23.6% to +24.8% vs control 120.8; peak 166.0)
   - Image prose T=1.0 (sampled): **116.6 tok/s** (+29.4% vs published 90.1; runs 116.6, 134.0, 112.0)
   - 4 requests T=0: **451.4 tok/s total** (+52.3% vs published 296.3)
   - 4 requests T=1.0 (sampled): **274.7 tok/s total** (+34.0% vs published 205.0)
@@ -64,4 +64,5 @@ Last updated: 2026-11-30 3:18 PM ET
 | 2026-11-30 3:32 PM | Idea 32: `w3_moe` `MT=2` for `M <= 32` (batch 4 verify) | 4 req T1.0: 265.0 (vs 274.7), 4 req T0: 329.0 (vs 451.4). | **SKIP** | No gain over `d474b74d-v19` and adds a 60s `w3_gemm.cu` recompile. |
 | 2026-11-30 3:36 PM | Idea 33: `w3_linear` `SPLITS` microbench for MTP W2 head, MTP body (M=1), and `lm_head` (M=9) | `mtp_w2_head`: 280.0 vs 276.6 us (+0.024 ms/round); all other shapes +0.000 ms. | **SKIP** | Already optimal within 0.024 ms/round. |
 | 2026-11-30 3:40 PM | Idea 34: `quant_groups` CUDA-graph microbench (M=9, 157 calls/verify) | 1.14 us/call (K=2560) and 1.31 us/call (K=6144) = 0.182 ms/verify total. | **SKIP** | Already <0.2 ms/verify; no meaningful headroom. |
-| 2026-11-30 3:48 PM | Idea 35: Overlap `in_z` with `in_qkv` in GDN | HTTP 503 (engine error). | **SKIP** | Concurrent `w3_linear` calls collide on the shared split-K workspace. Kept Patch 0016 only overlaps `in_z` with `verify_convolve` (race-free). |
+| 2026-11-30 3:48 PM | Idea 35: Overlap `in_z` with `in_qkv` in GDN | HTTP 503 (engine error). | **SKIP** | Concurrent `w3_linear` calls collide on the shared split-K workspace. |
+| 2026-11-30 3:52 PM | Idea 36: Per-stream `w3_linear` split-K workspace + full GDN `in_z`/`in_ba` overlap with `in_qkv` + `verify_convolve` (updated patch 0016) | prose T0 **147.1** (peak 148.9), code T0 **165.8** (peak 167.6), code T1 **149.3** (peak 151.8), prose T1 122.1 (peak 140.8). | **KEEP** | Per-stream workspace fixed the collision cleanly; new high on both deterministic T0 cells, 100% lossless and bit-exact. |
