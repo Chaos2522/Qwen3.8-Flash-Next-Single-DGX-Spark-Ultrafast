@@ -16,7 +16,7 @@ Last updated: 2026-11-30 3:18 PM ET
   - Code T=1.0 (sampled): **137.3 to 150.7 tok/s** (+13.7% to +24.8% vs control 120.8; peak 166.0)
   - 4 requests T=0: **329.4 tok/s total** (+11.2% vs published 296.3)
   - 4 requests T=1.0 (sampled): **260.8 tok/s total** (+27.2% vs published 205.0)
-  - `tools/check.py`: all checks passed (thinking, tool calls, streaming, Dutch, image input), speed **209.1 tok/s** (743 tokens in 3.6 s).
+  - `tools/check.py` (clean `d474b74d-v19`): all checks passed (thinking, tool calls, streaming, Dutch, image input), speed **215.8 tok/s** (743 tokens in 3.4 s), image speed **85.5 tok/s**.
 - **Kept changes (all in `d474b74d-v19`):**
   1. **Patch 0011 (`0011-accept-soft-gate.patch`):** Backported upstream Hibana `fa32d14c` (top-K and margin gate on sampled soft acceptance). Set `HIBANA_ACCEPT_SOFT=2.0` with `HIBANA_ACCEPT_SOFT_GATE=3:2.0` in `TUNING=v1.1`.
   2. **Patch 0012 (`0012-moe-shared-overlap.patch`):** Lossless, bit-exact CUDA-graph independent branch overlap in `hibana/model/flashnext/moe.py` (runs `shared_gate_up` + `shared_down` on a side CUDA stream concurrently with `route` + `w3_moe`).
