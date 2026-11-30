@@ -102,3 +102,15 @@ Spark rejected a file lease with another process holding the test lock open and 
 The v12 probe preserved the held lock, removed it after the holder closed it, and logged the extension name. It also preserved a nonempty file, a hard link, and a symbolic link. This fixture ran on the lab filesystem before the interrupted first compile and server restart. [Patched probe receipt](receipts/kernel-probe-fixture.json)
 
 The first full trial finished compilation before the harness could interrupt it. Docker rejected the process query because the output omitted PID. The corrected query includes PID. A fresh-cache retry holds the observed compiler children in the isolated container while a separate container checks the live lock, then kills the isolated compile and restarts the server. The first attempt restored v7 and returned gateway text. [Harness diagnosis](receipts/kernel-lock/diagnosis.json) · [Restoration receipt](receipts/kernel-lock/restoration.json)
+
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| v12, isolated cold cache | Competing probe while the compiler holds its lock | The probe returned busy and preserved the same lock inode while `cc1plus` and `nvcc` were alive | One valid interruption trial, backed by the independent open-lock fixture | Preserve live locks |
+| v12, SIGKILL during the first compile | Abandoned lock removal, library rebuild and text response | Exit 137 left the same inode. Restart logged `hibana_hyper_mix_v2_f5a859730c85a850`, removed the abandoned lock, rebuilt the shared library and returned HTTP 200 with text | One valid restart, with 15.26 GiB minimum available memory | Keep startup recovery and extension logging |
+| Stock v7 restoration | Gateway smoke and memory floor | The original two Compose files restored `d474b74d-v7` and the gateway returned HTTP 200 with text | 15.00 GiB minimum available during restoration | Restoration verified |
+
+The trial used a separate cache and stock v7 went back through the gateway launcher before the next trial. [Interrupted compile and restart](receipts/kernel-lock-2/kernel-lock.json) · [Stock restoration](receipts/kernel-lock-2/restoration.json)
+
+### Draft reply for issue #19
+
+I reproduced the stale lock by killing the first PyTorch extension compile on a Spark. The restart named the extension in its log, removed the abandoned lock, rebuilt the library, and answered a text request. A second container tried the same recovery while the first compiler was alive and the lock stayed in place. The fix and test receipts are in the draft PR. [Interrupted compile and restart](receipts/kernel-lock-2/kernel-lock.json)
