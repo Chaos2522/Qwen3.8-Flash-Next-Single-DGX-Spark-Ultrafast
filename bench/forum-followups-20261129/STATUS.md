@@ -60,6 +60,15 @@ The live test uses the 98,304-token draft shortlist and forces host-side accepta
 
 The CPU validation passed 4 startup setting cases, 4 invalid-input cases, and 7 request precedence cases. The live suite includes requests that supply just one sampling field on each API. [CPU validation](receipts/sampling-cpu-preflight.json)
 
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| Defaults unset, temperature and top-p both omitted | Effective temperature and top-p | 1.0 and 0.95 on both endpoints | Identical across the two endpoints | Keep existing defaults |
+| Defaults set to 0.37 and 0.73, both request fields omitted | Effective temperature and top-p | 0.37 and 0.73 on both endpoints | Identical across the two endpoints | Keep the optional overrides |
+| Explicit, single-field, and nested sampling settings | Precedence and HTTP status | All 22 cases across the unset and configured trials matched expected values and returned HTTP 200 | 11/11 in each trial | Keep explicit fields ahead of defaults |
+| Host acceptance with no temperature on first request and retry | Speculative rounds and HTTP status | 30 and 31 rounds unset, 27 and 24 configured. All returned HTTP 200 | 24–31 rounds | Retry gate passed |
+
+Both v12 runs stayed above the 12 GiB floor and restored stock v7 with a gateway text reply. [Unset trial](receipts/sampling-unset/) · [Configured trial](receipts/sampling-configured/)
+
 ## Repetition guard
 
 Reproduce the long tool-result link and six-line path cases before changing the visible-text thresholds. Compare with the initial 8/12/0.30 settings, separate natural stops from guard stops, and screen for actual repeat cycles and tool-call completion. [Issue #18](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
