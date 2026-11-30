@@ -1,6 +1,6 @@
 # Flash-Next Hibana Speed Optimization Log (speed-20261130)
 
-Last updated: 2026-11-30 2:33 PM ET
+Last updated: 2026-11-30 3:10 PM ET
 
 ## Summary
 
@@ -9,12 +9,13 @@ Last updated: 2026-11-30 2:33 PM ET
   - Code T=0: 153.6 tok/s (v1.2.0 release notes: 166.3; quick control: 167.9)
   - Prose T=1.0 (sampled): 110.7 tok/s (quick control: 111.0)
   - Code T=1.0 (sampled): 122.7 tok/s (quick control: 120.8)
-- **Current best:**
-  - Prose T=0: **146.5 tok/s** (+18.2% vs control 123.9, +10.6% vs published 132.4)
-  - Code T=0: **164.9 tok/s** (+7.4% vs published 153.6)
-  - Prose T=1.0 (sampled): **136.7 to 140.5 tok/s** (+23.2% to +26.6% vs control 111.0; peak 152.2)
-  - Code T=1.0 (sampled): **150.7 tok/s** (+24.8% vs control 120.8; peak 166.0)
-- **Kept changes:**
+- **Current best (clean `d474b74d-v18`, shippable via `docker compose up -d --build`):**
+  - Prose T=0: **146.2 to 146.5 tok/s** (+18.0% vs control 123.9, +10.4% vs published 132.4)
+  - Code T=0: **165.6 tok/s** (+7.8% vs published 153.6)
+  - Prose T=1.0 (sampled): **132.9 to 140.5 tok/s** (+19.7% to +26.6% vs control 111.0; peak 152.2)
+  - Code T=1.0 (sampled): **137.7 to 150.7 tok/s** (+14.0% to +24.8% vs control 120.8; peak 166.0)
+  - `tools/check.py`: all checks passed (thinking, tool calls, streaming, Dutch, image input), speed **209.1 tok/s** (743 tokens in 3.6 s).
+- **Kept changes (all in `d474b74d-v18`):**
   1. **Patch 0011 (`0011-accept-soft-gate.patch`):** Backported upstream Hibana `fa32d14c` (top-K and margin gate on sampled soft acceptance). Set `HIBANA_ACCEPT_SOFT=2.0` with `HIBANA_ACCEPT_SOFT_GATE=3:2.0` in `TUNING=v1.1`.
   2. **Patch 0012 (`0012-moe-shared-overlap.patch`):** Lossless, bit-exact CUDA-graph independent branch overlap in `hibana/model/flashnext/moe.py` (runs `shared_gate_up` + `shared_down` on a side CUDA stream concurrently with `route` + `w3_moe`).
   3. **Patch 0013 (`0013-qsa-scorer-fma.patch`):** Backported upstream Hibana `75fba22b` (spelled-out FP32 FMA order in QSA scorer, faster on both Triton 3.7 and 3.8, bit-exact).
@@ -22,8 +23,7 @@ Last updated: 2026-11-30 2:33 PM ET
   5. **Patch 0015 (`0015-rounding-rejection-fix.patch`):** Backported upstream Hibana `432311a3` (sampled verification rounding-rejection correction fix, improves sampled output quality at zero speed cost).
   6. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
 - **Next up:**
-  1. **Idea 13:** Test `hibana/kernels/w3.py` `SPLITS` tuning for Flash-Next trunk projections (`in_qkv`, `in_z`, `out`, `qkv`, `o`, `shared_gate_up`, `shared_down`, `lm_head`).
-  2. **Idea 14:** Test `HIBANA_ACCEPT_DEFAULT` (greedy) and `HIBANA_MTP_SAMPLE=0` vs `1` under our new gated soft acceptance.
+  1. Audit `hibana/model/flashnext/model.py` (`layer.forward`) and `hibana/kernels/csrc/w3_gemm.cu` for further lossless CUDA-graph or kernel wins.
 
 ## Trial Log
 
@@ -51,3 +51,4 @@ Last updated: 2026-11-30 2:33 PM ET
 | 2026-11-30 2:57 PM | Idea 22: MTP `moe_combine_pairs` alone on Triton 3.7.1 | prose T0 144.4, code T0 164.6, prose T1 118.8, code T1 139.7. | **SKIP** | Slightly slower/flat vs `d474b74d-v18`. |
 | 2026-11-30 3:00 PM | Idea 24: `AcceptanceDepth(alpha=0.25)` | prose T0 121.4, code T0 144.6, prose T1 128.4, code T1 140.4. | **SKIP** | Too reactive; `alpha=0.1` is much better. |
 | 2026-11-30 3:03 PM | Idea 25a/25b: `HIBANA_SPEC_STEP_COST=0` (fixed 8) and `0.025` | `0`: prose T0 146.9, code T0 143.8, prose T1 118.2, code T1 133.5. `0.025`: 145.2 / 142.9 / 126.4 / 114.7. | **SKIP** | `0.045` clearly dominates on code T0 (165.6) and sampled prose/code. |
+| 2026-11-30 3:07 PM | Idea 26: `MTP_QSA_GUIDE_MIN_CONTEXT=32768` at 48K context | 48K T1: 134.0 vs 120.2 (+11.5%). 48K T0: 119.1 vs 134.7 (-11.5%). | **SKIP** | Mixed (helped sampled 48K, hurt greedy 48K); keep validated 65536 default. |
