@@ -41,3 +41,5 @@ Last updated: 2026-11-30 2:33 PM ET
 | 2026-11-30 2:24 PM | Idea 8b: `HIBANA_SPEC_STEP_COST=0.050` | prose T0 133.4, code T0 158.4, prose T1 142.2, code T1 130.5. | **SKIP** | Dominated by `0.045` on prose T0, code T0, and code T1. |
 | 2026-11-30 2:30 PM | Idea 10: QSA indexer + QKV side-stream CUDA-graph overlap (patch 0014) | prose T0 **146.5** (+0.4%), code T0 **164.9** (+0.5%), prose T1 123.8, code T1 **150.7** (peak 166.0). | **KEEP** | 100% lossless, bit-exact, faster on both deterministic T0 cells and hides QKV inside QSA scoring on long context. |
 | 2026-11-30 2:31 PM | Idea 12a/12b: `accept_soft=2.5` and `3.0` with `gate 3:2.0` | `s=2.5`: prose T1 134.7, code T1 132.2. `s=3.0`: prose T1 119.8, code T1 132.6. | **SKIP** | `s=2.0, gate 3:2.0` remains the sweet spot. |
+| 2026-11-30 2:35 PM | Idea 13: `HIBANA_MTP_SAMPLE=0` (argmax draft + `s=2.0, gate 3:2.0`) | prose T0 141.8, code T0 165.5, prose T1 132.3, code T1 150.3 (peak 168.2). | **SKIP** | Slightly slower on prose T0/T1 than `HIBANA_MTP_SAMPLE=1`. |
+| 2026-11-30 2:36 PM | Idea 14: `SPEC=10` | `ValueError: unsupported proposer/depth` | **SKIP** | `SpecConfig` caps MTP depth at 8. |
