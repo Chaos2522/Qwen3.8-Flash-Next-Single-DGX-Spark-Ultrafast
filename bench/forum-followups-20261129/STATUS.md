@@ -103,7 +103,7 @@ The tool-message confirmation sends the same synthetic manual as an OpenAI tool 
 | v8 and v12, 90,379-character tool result with 30 shared-ID links | Cuts and full replies | v8 cut 10/10 and completed 0/10. v12 cut 0/10 and completed 10/10 | Each build had the same outcome across all ten seeds | Slide gate passed |
 | v8 and v12, exact 124-character path | Cuts and full replies | v8 cut 10/10 and completed 0/10. v12 cut 0/10 and completed 10/10 | Each build had the same outcome across all ten repeats | Path gate passed |
 | v8 and v12, fast profile with 512-token decode | Median text decode | 94.40 and 94.16 tok/s respectively, a 0.25% decrease | 90.34–94.54 and 87.88–94.31 tok/s | Within the 1% limit and the observed ranges overlapped |
-| v12, deployed-tokenizer replay | Loop stop points and unchanged tool frames | Three-token and 30-token loops stopped at token 72 and 192. Both tool frames stayed intact | Replay is deterministic at the tested batch widths | Keep the guard defaults and tool-call protection |
+| v12, deployed-tokenizer replay | Loop stop points and unchanged tool frames | Three-token and 30-token loops stopped at token 72 and 192. Both tool frames stayed intact | The loop and tool-frame checks used eight-token rounds. Copy checks used one, two, four, and eight tokens per round | Keep the guard defaults and tool-call protection |
 
 Both tool-message trials restored stock v7 through the gateway and recorded a text reply. [Baseline](receipts/copy-guard-tool-baseline/) · [Candidate](receipts/copy-guard-tool-candidate/) · [Comparison](receipts/guard-tool-summary.json) · [Token replay](receipts/guard-shared-document-replay.json)
 
