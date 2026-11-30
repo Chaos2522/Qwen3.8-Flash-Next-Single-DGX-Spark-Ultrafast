@@ -97,7 +97,7 @@ def throughput(receipts):
     }
 
 
-def copy_controls(folder):
+def copy_controls(folder, tool_turn=False):
     rows = [json.loads(line) for line in (folder / "copy.jsonl").read_text().splitlines()]
     if len(rows) != 31:
         raise ValueError(f"Expected 31 measured requests in {folder.name}")
@@ -112,11 +112,20 @@ def copy_controls(folder):
                 raise ValueError(f"Invalid text decode controls in {folder.name}")
             output["text_tok_s"] = distribution([row["decode_tok_s"] for row in group])
             continue
+        if tool_turn:
+            prompt_form, budget = ("tool-result", 4096) if name == "slides" else ("user", 400)
+            if any(row["seed"] != row["repeat"] + 41 or row["prompt_form"] != prompt_form
+                   or row["max_tokens"] != budget or (name == "slides" and row["prompt_tokens"] < 10000)
+                   for row in group):
+                raise ValueError(f"Unexpected {name} request settings in {folder.name}")
         output[name] = {
             "replies": repeats,
             "guard_stops": sum(row["guard_stop"] for row in group),
             "partial_links": sum(row["partial_link"] for row in group),
             "complete_replies": sum(row["complete_matches"] == row["expected"] for row in group),
+            "length_incomplete": sum(
+                row["finish_reason"] == "length" and row["complete_matches"] < row["expected"] for row in group
+            ),
             "cuts": sum(
                 row["guard_stop"] or row["partial_link"]
                 or (row["finish_reason"] == "length" and row["complete_matches"] < row["expected"])
@@ -126,12 +135,13 @@ def copy_controls(folder):
     return output
 
 
-def guard(receipts, candidate_tag):
+def guard(receipts, candidate_tag, tool_turn=False):
     setups = {}
     for label, tag in (("baseline", "d474b74d-v8"), ("candidate", candidate_tag)):
-        folder = receipts / f"copy-guard-{label}"
+        turn = "tool-" if tool_turn else ""
+        folder = receipts / f"copy-guard-{turn}{label}"
         check_trial(folder, tag, COPY_SETTINGS)
-        setups[label] = copy_controls(folder)
+        setups[label] = copy_controls(folder, tool_turn)
     baseline, candidate = (setups[label] for label in ("baseline", "candidate"))
     speed_gap = round((candidate["text_tok_s"]["median"] / baseline["text_tok_s"]["median"] - 1) * 100, 9)
     return {
@@ -144,9 +154,10 @@ def guard(receipts, candidate_tag):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("task", choices=("throughput", "guard"))
+    cli.add_argument("task", choices=("throughput", "guard", "guard-tool"))
     cli.add_argument("--receipts", type=Path, default=RECEIPTS)
     cli.add_argument("--candidate-tag", default="d474b74d-v12")
     args = cli.parse_args()
-    report = throughput(args.receipts) if args.task == "throughput" else guard(args.receipts, args.candidate_tag)
+    report = (throughput(args.receipts) if args.task == "throughput"
+              else guard(args.receipts, args.candidate_tag, tool_turn=args.task == "guard-tool"))
     print(json.dumps(report, indent=2))

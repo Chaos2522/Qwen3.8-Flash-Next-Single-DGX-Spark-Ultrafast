@@ -83,6 +83,8 @@ With the same document ID in every URL, the original guard stopped at token 129 
 
 `python3 bench/forum-followups-20261129/summarize_trials.py guard` checks both live receipt sets and reports cuts, complete replies, and the median fast-profile speed gap. [Receipt checker](summarize_trials.py)
 
+The tool-message confirmation sends the same synthetic manual as an OpenAI tool result with a matching function call in history. It retains seeds 42–51 and raises the slide output budget from 2,300 to 4,096 tokens on both builds. The temperature-zero six-line path and the 11 fast-profile decode controls retain their original settings. Guard stops, partial links, length-limited replies and full copies are reported separately. The same zero-cut and 1% gates apply. [Trial harness](copy_guard_trial.py) · [Receipt checker](summarize_trials.py)
+
 ## Stale kernel locks
 
 Interrupt a real extension compile in a separate kernel cache, then repeat startup and record the log and recovered request. Verify that a competing live compile keeps its lock. [Issue #19](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/19)

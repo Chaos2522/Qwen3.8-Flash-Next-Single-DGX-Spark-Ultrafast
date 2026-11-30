@@ -38,9 +38,9 @@ def flush(url):
         response.read()
 
 
-def chat(url, content, limit, *, temperature=0, seed=42):
+def chat(url, content, limit, *, temperature=0, seed=42, history=()):
     body = {
-        "model": "flashnext", "messages": [{"role": "user", "content": content}],
+        "model": "flashnext", "messages": [*history, {"role": "user", "content": content}],
         "stream": True, "stream_options": {"include_usage": True},
         "seed": seed, "max_tokens": limit, "chat_template_kwargs": {"enable_thinking": False},
     }
