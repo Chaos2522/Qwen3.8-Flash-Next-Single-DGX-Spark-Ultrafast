@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 12:52 AM Eastern.** Review matched copy and speed gates. [copy-guard-tool-baseline](receipts/copy-guard-tool-baseline/).
+**2026-11-30, 12:59 AM Eastern.** Review matched copy and speed gates. [copy-guard-tool-candidate](receipts/copy-guard-tool-candidate/).
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
