@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 12:42 AM Eastern.** Review matched copy and speed gates. [copy-guard-candidate](receipts/copy-guard-candidate/).
+**2026-11-30, 12:47 AM Eastern.** Kernel gate passed. [kernel-lock-2](receipts/kernel-lock-2/).
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
