@@ -50,3 +50,4 @@ Last updated: 2026-11-30 2:33 PM ET
 | 2026-11-30 2:55 PM | Idea 21: Triton 3.8.0 + upstream `ff2bc741` FMA chains + MTP `moe_combine_pairs` | prose T0 123.8, code T0 **180.2**, prose T1 122.3, code T1 138.7. | **SKIP** | Triton 3.8.0 shifted greedy trajectory (prose T0 down, code T0 up); sampled prose lower. |
 | 2026-11-30 2:57 PM | Idea 22: MTP `moe_combine_pairs` alone on Triton 3.7.1 | prose T0 144.4, code T0 164.6, prose T1 118.8, code T1 139.7. | **SKIP** | Slightly slower/flat vs `d474b74d-v18`. |
 | 2026-11-30 3:00 PM | Idea 24: `AcceptanceDepth(alpha=0.25)` | prose T0 121.4, code T0 144.6, prose T1 128.4, code T1 140.4. | **SKIP** | Too reactive; `alpha=0.1` is much better. |
+| 2026-11-30 3:03 PM | Idea 25a/25b: `HIBANA_SPEC_STEP_COST=0` (fixed 8) and `0.025` | `0`: prose T0 146.9, code T0 143.8, prose T1 118.2, code T1 133.5. `0.025`: 145.2 / 142.9 / 126.4 / 114.7. | **SKIP** | `0.045` clearly dominates on code T0 (165.6) and sampled prose/code. |
