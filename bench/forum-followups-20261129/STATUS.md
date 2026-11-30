@@ -93,6 +93,19 @@ The live trials stayed above 12 GiB available memory and restored v7 with a gate
 
 The tool-message confirmation sends the same synthetic manual as an OpenAI tool result with a matching function call in history. It retains seeds 42–51 and raises the slide output budget from 2,300 to 4,096 tokens on both builds. The temperature-zero six-line path and the 11 fast-profile decode controls retain their original settings. Guard stops, partial links, length-limited replies and full copies are reported separately. The same zero-cut and 1% gates apply. [Trial harness](copy_guard_trial.py) · [Receipt checker](summarize_trials.py)
 
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| v8 and v12, 90,379-character tool result with 30 shared-ID links | Cuts and full replies | v8 cut 10/10 and completed 0/10. v12 cut 0/10 and completed 10/10 | Each build had the same outcome across all ten seeds | Slide gate passed |
+| v8 and v12, exact 124-character path | Cuts and full replies | v8 cut 10/10 and completed 0/10. v12 cut 0/10 and completed 10/10 | Each build had the same outcome across all ten repeats | Path gate passed |
+| v8 and v12, fast profile with 512-token decode | Median text decode | 94.40 and 94.16 tok/s respectively, a 0.25% decrease | 90.34–94.54 and 87.88–94.31 tok/s | Within the 1% limit and the observed ranges overlapped |
+| v12, deployed-tokenizer replay | Loop stop points and unchanged tool frames | Three-token and 30-token loops stopped at token 72 and 192. Both tool frames stayed intact | Replay is deterministic at the tested batch widths | Keep the guard defaults and tool-call protection |
+
+Both tool-message trials restored stock v7 through the gateway and recorded a text reply. [Baseline](receipts/copy-guard-tool-baseline/) · [Candidate](receipts/copy-guard-tool-candidate/) · [Comparison](receipts/guard-tool-summary.json) · [Token replay](receipts/guard-shared-document-replay.json)
+
+### Draft reply for issue #18
+
+I reproduced the link cuts with a roughly 90,000-character tool result and 30 links that share a document ID. The updated guard completed all ten slide replies and all ten six-line path replies without cuts. In token replay it left both tool-call frames intact and still stopped the short and long repeat cycles. Median fast decode moved from 94.40 to 94.16 tok/s, within the run spread. The draft PR also forwards the guard controls through Compose. [Live comparison](receipts/guard-tool-summary.json) · [Replay](receipts/guard-shared-document-replay.json)
+
 ## Stale kernel locks
 
 Interrupt a real extension compile in a separate kernel cache, then repeat startup and record the log and recovered request. Verify that a competing live compile keeps its lock. [Issue #19](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/19)
