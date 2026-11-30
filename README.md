@@ -207,6 +207,7 @@ Put overrides in `.env` (see `.env.example`).
 | `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs. `throughput`: `fast` tuned for many requests |
 | `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35). `v1.1-exact` is the same with exact acceptance. `stock` serves Hibana's own `fast`, as in v1.0.0 |
 | `VISION` | `1` | `1` loads the vision tower (0.84 GiB) and accepts images; `0` serves text only |
+| `VISION_MAX_PIXELS` | `1048576` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. At 4,194,304 pixels the vision workspace reserves 3 GiB, up from 1 GiB at the default |
 | `DRAFT_VOCAB` | 98,304 (`v1.1*`), 131,072 (`stock`) | The drafter picks from the most common tokens (+3–10% on English and code in our tests); verification still uses the full vocabulary. Set `0` for mostly non-English text |
 | `DRAFT_HEAD_REPO` | `prestonlogan/Qwen3.8-Flash-Next-MTP-Draft-Head` | Hugging Face repo the download service fetches the distilled draft head from (SHA-256 checked) |
 | `MTP_QSA_GUIDE` | `1` (`v1.1*`) | Target-guided long-context draft attention. Set `0` to disable it |
@@ -225,7 +226,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies, SSD tier, logs |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v7` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v8` | Engine image tag |
 
 ## Quality and limits
 
@@ -264,7 +265,8 @@ Put overrides in `.env` (see `.env.example`).
 - **Don't raise `HIBANA_ACCEPT_SOFT` above the default.** At 1.0–3.0 decoding is 20–60% faster, but in our tests long
   thinking fell into repetition loops and ended with no answer in 1 of 5 to 1 of 3 runs of an agent task. v1.1.0 uses
   0.35; Hibana's own `fast` and v1.0.0 use 0.5.
-- **Images:** inline base64 only, up to 32 MiB encoded and 100 per request, each resized to at most 1,048,576 pixels.
+- **Images:** inline base64 only, up to 32 MiB encoded and 100 per request, each resized to at most
+  `VISION_MAX_PIXELS`. The image cache distinguishes inputs processed under different pixel limits.
   No video. One Spark only (no two-Spark tensor parallel with vision). Checked with our own text and image prompts
   (`tools/check.py` and a 22-prompt correctness set); no standard image benchmark (MMMU, ChartQA) has been run yet.
 - **Non-English text:** the draft-vocabulary shortlist lowers draft acceptance on scripts outside the common tokens.

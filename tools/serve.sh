@@ -19,6 +19,7 @@ case ${SSD:-on} in
   *) echo "SSD must be on or off (got $SSD)" >&2; exit 2 ;;
 esac
 export HIBANA_HOST_FLOOR_GIB=${HOST_FLOOR_GIB:-12}
+export HIBANA_VISION_MAX_PIXELS=${HIBANA_VISION_MAX_PIXELS:-${VISION_MAX_PIXELS:-1048576}}
 
 # TUNING=v1.1 (default, PROFILE=fast only): the distilled MTP draft head, the repetition guard with its late </think>
 # ramp, and the GB10 kernel and routing settings from patch 0004, with lightly relaxed speculative acceptance (Hibana's
@@ -78,5 +79,5 @@ args=(
 
 echo "serve: profile $profile, tuning $tuning, proposer $proposer, spec ${SPEC:-profile}, batch ${PARALLEL:-profile}," \
   "context ${CONTEXT:-262144}, SSD tier ${SSD:-on}, host floor ${HIBANA_HOST_FLOOR_GIB} GiB," \
-  "vision ${HIBANA_VISION:-0}, draft vocab ${HIBANA_DRAFT_VOCAB:-0}"
+  "vision ${HIBANA_VISION:-0}, image cap ${HIBANA_VISION_MAX_PIXELS} pixels, draft vocab ${HIBANA_DRAFT_VOCAB:-0}"
 exec hibana serve "${args[@]}" "$@"

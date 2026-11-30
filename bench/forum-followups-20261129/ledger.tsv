@@ -1,0 +1,2 @@
+time_eastern	task	image	settings	metric	result	decision
+2026-11-29 10:53 PM EST	preflight	d474b74d-v7	existing gateway route; temperature=0; thinking off	HTTP; text returned; minimum available host memory	200; yes; 15716480 KiB	Stock baseline verified
