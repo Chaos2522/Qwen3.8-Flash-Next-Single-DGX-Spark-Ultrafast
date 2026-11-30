@@ -50,6 +50,8 @@ The release images were built from the exact tags and carry separate lab tags. T
 
 The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
 
+After all six release runs, `python3 bench/forum-followups-20261129/summarize_trials.py throughput` checks the run settings, memory floor, gateway restoration, and coverage before reporting release medians, spread, and the regression gate. [Receipt checker](summarize_trials.py)
+
 ## Server temperature default
 
 Add `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` for omitted fields on the OpenAI and Anthropic endpoints. Preserve the existing temperature of 1.0 and top-p behavior when unset. Check explicit overrides, including temperature zero, and retry the no-temperature request that crashed v1.1.0.
@@ -69,6 +71,8 @@ With the deployed tokenizer, the old long-pattern count stopped a perfect six-li
 The v11 candidate requires seven short-pattern occurrences or seven periodic copies in visible prose. It preserved all 30 links with different document IDs and all six path lines with and without a preface at batches of 1, 2, 4, and 8 tokens. It still stopped the three-token and 30-token loops at 72 and 192 tokens and preserved both tool-call replays. [Deployed-tokenizer replay](receipts/guard-copied-output-replay.json)
 
 With the same document ID in every URL, the original guard stopped at token 129 of 1,512 and v11 stopped at 577. v12 uses a 64-token long-pattern width and a 256-token short-pattern window for visible text. It preserved the complete shared-ID slide list and the six-line path, kept both short-loop stops, and still stopped a loop that copied the exact same link at token 345. The live test uses shared-ID slides and a temperature-zero path request. [Shared-document replay](receipts/guard-shared-document-replay.json) · [Issue #18 example](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
+
+`python3 bench/forum-followups-20261129/summarize_trials.py guard` checks both live receipt sets and reports cuts, complete replies, and the median fast-profile speed gap. [Receipt checker](summarize_trials.py)
 
 ## Stale kernel locks
 
