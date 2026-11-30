@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 12:59 AM Eastern.** Review matched copy and speed gates. [copy-guard-tool-candidate](receipts/copy-guard-tool-candidate/).
+**2026-11-30, 01:00 AM Eastern.** The tool-message guard confirmation and cold kernel-lock retry passed. The second throughput pair is running. [Guard comparison](receipts/guard-tool-summary.json) · [Kernel-lock retry](receipts/kernel-lock-2/).
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
