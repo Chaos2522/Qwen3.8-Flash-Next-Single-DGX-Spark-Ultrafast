@@ -15,7 +15,7 @@ from vision_trial import TEXT_PROMPT, chat, flush
 
 SETUPS = {
     "baseline": ("d474b74d-v8", "recipe", "bench-guard-v8.py"),
-    "candidate": ("d474b74d-v10", "recipe-v10", "bench-guard-v10.py"),
+    "candidate": ("d474b74d-v11", "recipe-v11", "bench-guard-v11.py"),
 }
 
 

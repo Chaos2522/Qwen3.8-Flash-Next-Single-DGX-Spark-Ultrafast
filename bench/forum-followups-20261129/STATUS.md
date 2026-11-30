@@ -54,11 +54,17 @@ The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across t
 
 Add `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` for omitted fields on the OpenAI and Anthropic endpoints. Preserve the existing temperature of 1.0 and top-p behavior when unset. Check explicit overrides, including temperature zero, and retry the no-temperature request that crashed v1.1.0.
 
+The live test uses the 98,304-token draft shortlist and forces host-side acceptance. It sends the no-temperature agent request first after startup, repeats it, and checks that both requests complete speculative rounds. [v1.1.1 release notes](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/releases/tag/v1.1.1)
+
 ## Repetition guard
 
 Reproduce the long tool-result link and six-line path cases before changing the visible-text thresholds. Compare with the initial 8/12/0.30 settings, separate natural stops from guard stops, and screen for actual repeat cycles and tool-call completion. [Issue #18](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
 
 The candidate guard stopped a three-token cycle at 72 tokens and a 30-token cycle at 160 tokens. It left tool calls unchanged in replay, including when the first token came from prefill. These are direct token-replay results. [Guard replay](receipts/guard-token-replay.json)
+
+With the deployed tokenizer, the old long-pattern count stopped a perfect six-line path copy at token 125 of 300. The 8/12/0.30 candidate moved the cut to token 261, where the short-pattern count of six fired. Raising the short count to seven let the plain copy finish, but the periodic rule still stopped a prefaced copy at token 305 of 306. [Threshold diagnosis](receipts/guard-copy-threshold-diagnosis.json)
+
+The updated candidate requires seven short-pattern occurrences or seven periodic copies in visible prose. It preserved all 30 links and all six path lines with and without a preface at batches of 1, 2, 4, and 8 tokens. It still stopped the three-token and 30-token loops at 72 and 192 tokens and preserved both tool-call replays. The live generation and speed gates are pending. [Deployed-tokenizer replay](receipts/guard-copied-output-replay.json)
 
 ## Stale kernel locks
 

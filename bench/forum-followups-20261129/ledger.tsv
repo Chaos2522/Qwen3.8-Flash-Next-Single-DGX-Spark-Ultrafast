@@ -16,3 +16,5 @@ time_eastern	task	image	settings	metric	result	decision
 2026-11-29 11:14 PM EST	throughput	forum-v1.0.0	exact recipe tag v1.0.0	build exit; minimum available host memory	0; 15609116 KiB	Book matched release repeats
 2026-11-29 11:14 PM EST	throughput	forum-v1.2.0	exact recipe tag v1.2.0	build exit; minimum available host memory	0; 15522544 KiB	Book matched release repeats
 2026-11-29 11:14 PM EST	candidate	d474b74d-v10	draft sampling defaults, guard, kernel recovery, and 4 MP cap	build exit; minimum available host memory	0; 15505496 KiB	Proceed to behavioral tests
+2026-11-29 11:28 PM EST	guard	n/a	deployed tokenizer; baseline and 8/12/0.30 plus short-count control	first cut of plain or prefaced six-line copy	baseline 125/300; 8/12/0.30 261/300; short count seven with preface 305/306	Raise both visible short-pattern and periodic counts
+2026-11-29 11:30 PM EST	guard	d474b74d-v11 source	8/12/0.30; visible short and periodic count seven; 1/2/4/8-token batches	copy cuts; loop stops; tool tokens preserved	0 copy cuts; stopped at 72 and 192 tokens; both tool bodies preserved	Proceed to live copy and fast speed tests

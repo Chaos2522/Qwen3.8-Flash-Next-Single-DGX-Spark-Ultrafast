@@ -9,7 +9,7 @@
       - Still catches real degenerate loops in thinking, visible prose, and stuck code loops.
  """
  from __future__ import annotations
-@@ -64,9 +64,9 @@
+@@ -64,14 +64,14 @@
  _LONG_THINK_K = int(os.environ.get("HIBANA_TG_LONG_THINK_K", "4"))
  _LONG_THINK_HARD_K = int(os.environ.get("HIBANA_TG_LONG_THINK_HARD_K", "6"))
  _LONG_THINK_NOV_MAX = float(os.environ.get("HIBANA_TG_LONG_THINK_NOV_MAX", "0.58"))
@@ -22,7 +22,21 @@
  
  _SHORT_N = int(os.environ.get("HIBANA_TG_SHORT_N", "10"))
  _SHORT_WIN = int(os.environ.get("HIBANA_TG_SHORT_WIN", "512"))
-@@ -340,37 +340,12 @@
+ _SHORT_THINK_K = int(os.environ.get("HIBANA_TG_SHORT_THINK_K", "8"))
+-_SHORT_VIS_K = int(os.environ.get("HIBANA_TG_SHORT_VIS_K", "6"))
++_SHORT_VIS_K = int(os.environ.get("HIBANA_TG_SHORT_VIS_K", "7"))
+ _SHORT_NOVELTY_MAX = float(os.environ.get("HIBANA_TG_NOVELTY_MAX", "0.45"))
+ _SHORT_HARD_K = int(os.environ.get("HIBANA_TG_SHORT_HARD_K", "12"))
+ _SHORT_HARD_NOV_MAX = float(os.environ.get("HIBANA_TG_SHORT_HARD_NOV_MAX", "0.65"))
+@@ -196,5 +196,6 @@
+         if triggered is None and self.pos >= 64:
+-            p = self._tail_periodic(min_reps=(8 if is_think else 6), min_p1_reps=32, min_span_tokens=64)
++            # A requested six-line copy can look periodic even after its last line.
++            p = self._tail_periodic(min_reps=(8 if is_think else 7), min_p1_reps=32, min_span_tokens=64)
+             if p:
+                 triggered = f"periodic_p{p}"
+         return triggered
+@@ -340,37 +341,12 @@
      seg: list[int] = []
  
      def _cur_ctx() -> tuple[str, str]:
@@ -61,7 +75,7 @@
              if seg:
                  mode, ctx = _cur_ctx()
                  rep = st.win.push_and_check(seg, mode=mode)
-@@ -392,6 +367,23 @@
+@@ -392,6 +368,23 @@
      return None, ctx
  
  
@@ -85,7 +99,7 @@
  def apply_think_guard(r, emitted: list[int], enabled_override: bool | None = None) -> list[int]:
      enabled = _ENABLED if enabled_override is None else enabled_override
      if not enabled or not emitted:
-@@ -401,8 +393,16 @@
+@@ -401,8 +394,16 @@
      if st is None:
          st = _GuardState(_detect_starts_in_think(r, emitted))
          r._tg_v2 = st

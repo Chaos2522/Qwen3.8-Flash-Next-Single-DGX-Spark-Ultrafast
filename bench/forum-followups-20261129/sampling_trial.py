@@ -11,7 +11,7 @@ from spark_vision import GPU_LOCK, LAB_URL, SPRINT, recover, run_bench, write_re
 from vision_trial import request
 
 
-IMAGE = "hibana-flashnext-vision:d474b74d-v10"
+IMAGE = "hibana-flashnext-vision:d474b74d-v11"
 CONFIGURED = {"DEFAULT_TEMPERATURE": "0.37", "DEFAULT_TOP_P": "0.73"}
 TAG = "bench-effective-sampling "
 
@@ -65,6 +65,7 @@ def worker(name, mode, trial):
     }
     cases = [
         ("first_no_temperature_retry", chat_path, retry, defaults),
+        ("repeat_no_temperature_retry", chat_path, retry, defaults),
         ("chat_omitted", chat_path, openai, defaults),
         ("chat_explicit", chat_path, {**openai, "temperature": 0, "top_p": 1}, [0, 1]),
         ("chat_nested", chat_path, {**openai, "sampling_params": {"temperature": 0, "top_p": 0.66}}, [0, 0.66]),
@@ -86,7 +87,7 @@ def worker(name, mode, trial):
         if actual != [expected] or code != 200 or not tokens:
             write_receipt(trial / "sampling.json", data)
             raise RuntimeError(f"sampling check failed: {case}")
-        if case == "first_no_temperature_retry" and not rounds:
+        if case.endswith("_no_temperature_retry") and not rounds:
             raise RuntimeError("retry did not exercise speculative verification")
     write_receipt(trial / "sampling.json", data)
     return 0
@@ -113,11 +114,11 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.command == "run":
             try:
-                settings = {"HIBANA_DRAFT_VOCAB": "98304"}
+                settings = {"HIBANA_DRAFT_VOCAB": "98304", "HIBANA_DEVICE_ACCEPT": "0"}
                 if args.mode == "configured":
                     settings.update(CONFIGURED)
                 return run_bench(
-                    name, trial, image=IMAGE, settings=settings, recipe=SPRINT / "recipe-v10",
+                    name, trial, image=IMAGE, settings=settings, recipe=SPRINT / "recipe-v11",
                     server=SPRINT / "bench-sampling-server.py",
                     worker=[sys.executable, "-B", __file__, "worker", args.mode],
                 )

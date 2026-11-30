@@ -11,7 +11,7 @@ from spark_vision import (
 )
 
 
-IMAGE = "hibana-flashnext-vision:d474b74d-v10"
+IMAGE = "hibana-flashnext-vision:d474b74d-v11"
 FIRST = "forum-kernel-interrupted"
 RETRY = "forum-kernel-restart"
 TRIAL = SPRINT / "receipts/forum-kernel-lock"
