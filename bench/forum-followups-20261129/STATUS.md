@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 01:00 AM Eastern.** The tool-message guard confirmation and cold kernel-lock retry passed. The second throughput pair is running. [Guard comparison](receipts/guard-tool-summary.json) · [Kernel-lock retry](receipts/kernel-lock-2/).
+**2026-11-30, 01:31 AM Eastern.** v1.0.0 repeat 2 measured full/hard tool-eval scores 85/79 and English/Slovak decode 93.91/64.32 tok/s. The v7 gateway returned text.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
