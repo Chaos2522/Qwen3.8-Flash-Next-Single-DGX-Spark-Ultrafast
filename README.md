@@ -133,6 +133,18 @@ tools/check.py                # thinking, tool calls, streaming, image input, sp
 docker compose down
 ```
 
+Logs are on stdout, unbuffered, so `docker compose logs -f hibana` shows the download and startup progress live:
+model load, graph capture, warmup, then `serving on http://…`. Every API request then adds one JSON line after its
+response (including streaming responses) has been sent:
+
+```
+{"ts":"2026-11-28T14:32:10.412Z","rid":"a1b2c3d4e5f6","method":"POST","path":"/v1/chat/completions","status":200,"ms":1842.3,"prompt_tokens":517,"completion_tokens":284,"cached_tokens":128,"finish_reason":"stop","ttft_ms":312.4,"prefill_ms":289.1,"decode_tok_s":183.7,"spec_rounds":36,"spec_accept_rate":0.91,"spec_emitted":284}
+```
+
+`/health`, `/ready` and `/metrics` are not logged, so the healthcheck does not flood the stream. Set `LOG_REQUESTS=0`
+to turn request logs off, or `LOG_IGNORE=/path,/path` to skip more paths. Query `/get_server_info` or `/metrics` for
+aggregate counters.
+
 Text:
 
 ```bash
@@ -198,7 +210,21 @@ Anthropic-style `image` blocks with a base64 source work too.
   end-of-turn tokens. The reasoning parser ends reasoning on the token id instead of the text. Exact-mode outputs are
   unchanged.
 
-All six patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
+- `patches/0007-request-sampling-defaults.patch` (v1.3.0): optional `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` for
+  requests that omit those fields. Explicit request values win; unset keeps the generation config.
+- `patches/0008-protect-tool-calls-and-copying.patch` (v1.3.0): repetition guard defaults that let long copied lists
+  of links and paths finish, and no guard stop inside a speculative round that contains tool arguments
+  ([#18](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)).
+- `patches/0009-recover-torch-extension-locks.patch` (v1.3.0): logs each PyTorch extension name and reclaims a lock
+  left by an interrupted first compile, checked with a Linux file lease
+  ([#19](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/19)).
+- `patches/0010-request-logging.patch` (contributed by [ripa79](https://github.com/ripa79)): one JSON line per HTTP
+  request on stdout, emitted after the response (including SSE) is sent. It combines the HTTP method, path, status and
+  wall time with the engine's token counts, TTFT, prefill time, decode speed, image count and speculative acceptance.
+  `/health`, `/ready` and `/metrics` are skipped; `HIBANA_LOG_REQUESTS=0` disables it and `HIBANA_LOG_IGNORE` skips
+  more paths. A build-time test (`patches/test_0010_request_logging.py`) covers both settings and error paths.
+
+All ten patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
 
 ## Settings
 
@@ -231,10 +257,12 @@ Put overrides in `.env` (see `.env.example`).
 | `SSD` / `SSD_GIB` | `on` / `100` | Prefix cache tier on the NVMe, in `DATA_DIR/ssd` |
 | `HOST_FLOOR_GIB` | `12` | Memory left for everything else; Hibana's memory guard stops the server below half of it |
 | `HOST` / `PORT` | `0.0.0.0` / `8888` | Listen address |
+| `LOG_REQUESTS` | `1` | One JSON line per HTTP request on stdout. Set `0` to turn request logs off |
+| `LOG_IGNORE` | empty | Extra comma-separated paths to skip (on top of `/health`, `/ready`, `/metrics`) |
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
-| `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies, SSD tier, logs |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v12` | Engine image tag |
+| `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v13` | Engine image tag |
 
 ## Quality and limits
 

@@ -3,6 +3,10 @@
 # appended. The download service already fetched the pinned files, so this serve never downloads (--no-fetch).
 set -euo pipefail
 
+# `docker compose logs` reads a pipe, so Python would block-buffer Hibana's startup lines. Unbuffered output makes
+# them appear as they are written, including when this script is run outside Compose.
+export PYTHONUNBUFFERED=1 PYTHONIOENCODING=UTF-8
+
 profile=${PROFILE:-fast}
 case $profile in
   exact | fast | throughput) ;;

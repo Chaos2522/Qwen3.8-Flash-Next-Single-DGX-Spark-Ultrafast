@@ -62,6 +62,12 @@ RUN git apply /opt/patches/0007-request-sampling-defaults.patch \
 RUN git apply /opt/patches/0008-protect-tool-calls-and-copying.patch \
     && git apply /opt/patches/0009-recover-torch-extension-locks.patch \
     && .venv/bin/python -m compileall -q hibana
+# 0010: one JSON log line per HTTP request on stdout, with token counts and timings; HIBANA_LOG_REQUESTS=0 disables it.
+RUN git apply /opt/patches/0010-request-logging.patch \
+    && grep -q 'class RequestLogMiddleware' hibana/api/server.py \
+    && grep -q 'HIBANA_LOG_REQUESTS' hibana/api/server.py \
+    && .venv/bin/python /opt/patches/test_0010_request_logging.py \
+    && .venv/bin/python -m compileall -q hibana
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
