@@ -83,6 +83,14 @@ With the same document ID in every URL, the original guard stopped at token 129 
 
 `python3 bench/forum-followups-20261129/summarize_trials.py guard` checks both live receipt sets and reports cuts, complete replies, and the median fast-profile speed gap. [Receipt checker](summarize_trials.py)
 
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| v8 and v12, shared-ID slides in a single user message | Guard stops and complete 30-link replies | v8 stopped 9/10 and completed 0/10. v12 stopped 0/10 and completed 9/10 | On seed 43 both builds reached the 2,300-token output cap with the same reply hash, zero links and no guard event | The guard stopped cutting slide copies. The end-to-end zero-cut gate still needs the tool-message confirmation |
+| v8 and v12, exact 124-character path | Guard stops and complete six-line replies | v8 stopped 10/10 and completed 0/10. v12 stopped 0/10 and completed 10/10 | Identical counts across all ten repeats on each build | Path gate passed |
+| v8 and v12, fast profile with 512-token decode | Median text decode | 94.48 and 94.13 tok/s respectively, a 0.36% decrease | 92.35–94.56 and 91.99–94.26 tok/s | Within the 1% limit and the observed ranges overlapped |
+
+The live trials stayed above 12 GiB available memory and restored v7 with a gateway text reply. [Baseline trial](receipts/copy-guard-baseline/) · [Candidate trial](receipts/copy-guard-candidate/)
+
 The tool-message confirmation sends the same synthetic manual as an OpenAI tool result with a matching function call in history. It retains seeds 42–51 and raises the slide output budget from 2,300 to 4,096 tokens on both builds. The temperature-zero six-line path and the 11 fast-profile decode controls retain their original settings. Guard stops, partial links, length-limited replies and full copies are reported separately. The same zero-cut and 1% gates apply. [Trial harness](copy_guard_trial.py) · [Receipt checker](summarize_trials.py)
 
 ## Stale kernel locks
