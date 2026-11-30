@@ -20,6 +20,7 @@ IMAGE = "hibana-flashnext-vision:d474b74d-v12"
 FIRST = "forum-kernel-interrupted"
 RETRY = "forum-kernel-restart"
 TRIAL = SPRINT / "receipts/forum-kernel-lock"
+COMPILERS = {"nvcc", "cc1plus", "cicc", "ptxas"}
 LEGACY_LOAD = """
 from hashlib import sha256
 from hibana.kernels.hyper_mix_cuda import _SRC_V2
@@ -28,6 +29,29 @@ rev = sha256(_SRC_V2.read_bytes()).hexdigest()[:16]
 load(name=f'hibana_hyper_mix_v2_{rev}', sources=[str(_SRC_V2)],
      extra_cuda_cflags=['-O3', '--use_fast_math'], verbose=True)
 """
+
+PAUSE_COMPILER = """
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+
+paused = set()
+for comm in Path("/proc").glob("[0-9]*/comm"):
+    try:
+        name = comm.read_text().strip()
+        if name in sys.argv[1:]:
+            os.kill(int(comm.parent.name), signal.SIGSTOP)
+            paused.add(name)
+    except (FileNotFoundError, ProcessLookupError):
+        continue
+if not paused:
+    raise RuntimeError("No live compiler could be held for the lock probe")
+print(json.dumps(sorted(paused)))
+"""
+
+
 def docker_args(cache):
     return ["--network", "none", "--gpus", "all", "--mount", f"type=bind,source={cache},target=/root/.cache",
             "--env", "MAX_JOBS=1", "--env", "TORCH_CUDA_ARCH_LIST=12.1a", "--entrypoint", "python"]
@@ -45,8 +69,11 @@ def wait_for_compile(cache, result):
         result["minimum_available_kib"] = min(result["minimum_available_kib"], available)
         guard(FIRST, available)
         locks = list(cache.glob("torch_extensions/*/hibana_hyper_mix_v2_*/lock"))
-        process = subprocess.run(["docker", "top", FIRST, "-eo", "comm"], text=True, capture_output=True, timeout=10)
-        compilers = [x for x in process.stdout.splitlines() if x.strip() in {"nvcc", "cc1plus", "cicc", "ptxas"}]
+        process = subprocess.run(["docker", "top", FIRST, "-eo", "pid,comm"], text=True, capture_output=True, timeout=10)
+        compilers = [
+            fields[1] for line in process.stdout.splitlines()
+            if len(fields := line.split(maxsplit=1)) == 2 and fields[0].isdigit() and fields[1] in COMPILERS
+        ]
         if len(locks) == 1 and compilers:
             return locks[0], sorted(set(x.strip() for x in compilers))
         if container(FIRST) in {"dead", "exited"}:
@@ -108,13 +135,22 @@ def run():
         extension = lock.parent.name
         assert re.fullmatch(r"hibana_hyper_mix_v2_[0-9a-f]{16}", extension)
         container_path = Path("/root/.cache") / lock.relative_to(cache)
-        busy = subprocess.run(["docker", "run", "--rm", *docker_args(cache), IMAGE, "-B", "-m",
-                               "hibana.kernels.jit", str(container_path)], capture_output=True, timeout=20)
-        if busy.returncode != 75 or lock.stat().st_ino != inode:
-            raise RuntimeError("Live compiler lock was not preserved by the lease check")
-        result.update(extension=extension, compilers_observed=processors, live_lock_preserved=True)
-
-        subprocess.run(["docker", "kill", FIRST], check=True, timeout=20, stdout=subprocess.DEVNULL)
+        try:
+            # Hold only the compiler children in this isolated container. Their
+            # parent keeps the original baton open during the competing probe.
+            paused = json.loads(subprocess.check_output(
+                ["docker", "exec", FIRST, "python", "-B", "-c", PAUSE_COMPILER, *sorted(COMPILERS)],
+                text=True, timeout=10,
+            ))
+            result.update(extension=extension, compilers_observed=processors, compilers_held=paused)
+            busy = subprocess.run(["docker", "run", "--rm", *docker_args(cache), IMAGE, "-B", "-m",
+                                   "hibana.kernels.jit", str(container_path)], capture_output=True, timeout=20)
+            if busy.returncode != 75 or lock.stat().st_ino != inode:
+                raise RuntimeError("Live compiler lock was not preserved by the lease check")
+            result["live_lock_preserved"] = True
+        finally:
+            if container(FIRST) == "running":
+                subprocess.run(["docker", "kill", FIRST], check=True, timeout=20, stdout=subprocess.DEVNULL)
         first_status = subprocess.check_output(["docker", "inspect", "--format", "{{.State.ExitCode}}", FIRST], text=True)
         if lock.stat().st_ino != inode or container(FIRST) != "exited" or first_status.strip() != "137":
             raise RuntimeError("Interrupted compiler did not leave the original lock behind")
@@ -140,7 +176,15 @@ def restore():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["run", "recover"])
+    parser.add_argument("attempt", nargs="?", type=int, default=1)
     args = parser.parse_args()
+    if args.attempt < 1:
+        parser.error("attempt must be at least one")
+    if args.attempt > 1:
+        suffix = f"-{args.attempt}"
+        FIRST += suffix
+        RETRY += suffix
+        TRIAL = TRIAL.with_name(TRIAL.name + suffix)
     with GPU_LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "run":
