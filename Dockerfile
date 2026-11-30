@@ -84,6 +84,9 @@ RUN git apply /opt/patches/0013-qsa-scorer-fma.patch \
 RUN git apply /opt/patches/0014-qsa-qkv-overlap.patch \
     && grep -q 'HIBANA_QSA_QKV_OVERLAP' hibana/model/flashnext/attention.py \
     && .venv/bin/python -m compileall -q hibana/model/flashnext/attention.py
+# 0015: draw a rounding rejection's correction from the target (upstream 432311a3, sampled verification quality fix).
+RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
+    && .venv/bin/python -m compileall -q hibana/engine/rejection.py hibana/kernels/sampled_verify.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.

@@ -19,7 +19,8 @@ Last updated: 2026-11-30 2:33 PM ET
   2. **Patch 0012 (`0012-moe-shared-overlap.patch`):** Lossless, bit-exact CUDA-graph independent branch overlap in `hibana/model/flashnext/moe.py` (runs `shared_gate_up` + `shared_down` on a side CUDA stream concurrently with `route` + `w3_moe`).
   3. **Patch 0013 (`0013-qsa-scorer-fma.patch`):** Backported upstream Hibana `75fba22b` (spelled-out FP32 FMA order in QSA scorer, faster on both Triton 3.7 and 3.8, bit-exact).
   4. **Patch 0014 (`0014-qsa-qkv-overlap.patch`):** Lossless, bit-exact CUDA-graph overlap of QKV projection on a side CUDA stream concurrently with QSA indexer replay in `hibana/model/flashnext/attention.py`.
-  5. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
+  5. **Patch 0015 (`0015-rounding-rejection-fix.patch`):** Backported upstream Hibana `432311a3` (sampled verification rounding-rejection correction fix, improves sampled output quality at zero speed cost).
+  6. **`HIBANA_SPEC_STEP_COST=0.045`:** Tuned adaptive draft step cost in `tools/serve.sh` for the faster decode round and higher gated acceptance.
 - **Next up:**
   1. **Idea 13:** Test `hibana/kernels/w3.py` `SPLITS` tuning for Flash-Next trunk projections (`in_qkv`, `in_z`, `out`, `qkv`, `o`, `shared_gate_up`, `shared_down`, `lm_head`).
   2. **Idea 14:** Test `HIBANA_ACCEPT_DEFAULT` (greedy) and `HIBANA_MTP_SAMPLE=0` vs `1` under our new gated soft acceptance.
