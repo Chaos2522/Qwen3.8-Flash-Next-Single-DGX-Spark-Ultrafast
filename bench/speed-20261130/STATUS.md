@@ -43,3 +43,5 @@ Last updated: 2026-11-30 2:33 PM ET
 | 2026-11-30 2:31 PM | Idea 12a/12b: `accept_soft=2.5` and `3.0` with `gate 3:2.0` | `s=2.5`: prose T1 134.7, code T1 132.2. `s=3.0`: prose T1 119.8, code T1 132.6. | **SKIP** | `s=2.0, gate 3:2.0` remains the sweet spot. |
 | 2026-11-30 2:35 PM | Idea 13: `HIBANA_MTP_SAMPLE=0` (argmax draft + `s=2.0, gate 3:2.0`) | prose T0 141.8, code T0 165.5, prose T1 132.3, code T1 150.3 (peak 168.2). | **SKIP** | Slightly slower on prose T0/T1 than `HIBANA_MTP_SAMPLE=1`. |
 | 2026-11-30 2:36 PM | Idea 14: `SPEC=10` | `ValueError: unsupported proposer/depth` | **SKIP** | `SpecConfig` caps MTP depth at 8. |
+| 2026-11-30 2:37 PM | Idea 15: `w3_linear` `SPLITS` microbench across all 7 Flash-Next shapes | Total 2.919 ms default vs 2.919 ms best (+0.000 ms). | **SKIP** | Current `SPLITS` heuristic is already optimal on all 7 shapes. |
+| 2026-11-30 2:39 PM | Idea 16: Unlock `SPEC=12` (`DEPTHS=1:12,2:7,4:6`) | `0.055`: prose T0 **162.8**, prose T1 **144.3**, code T0 149.3, code T1 128.9. `0.045`: 139.6 / 125.9 / 163.6 / 129.9. | **SKIP** | `rows=13` drops MoE `guarantee` from 4 to 2 (`2*18//13=2`), hurting code speed and MoE routing quality. |
