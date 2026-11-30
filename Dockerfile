@@ -73,6 +73,10 @@ RUN git apply /opt/patches/0011-accept-soft-gate.patch \
     && grep -q 'HIBANA_ACCEPT_SOFT_GATE' hibana/engine/config.py \
     && grep -q 'parse_soft_gate' hibana/api/validation.py \
     && .venv/bin/python -m compileall -q hibana
+# 0012: overlap shared MLP on a side CUDA stream concurrently with routed MoE inside CUDA graphs.
+RUN git apply /opt/patches/0012-moe-shared-overlap.patch \
+    && grep -q 'HIBANA_MOE_OVERLAP' hibana/model/flashnext/moe.py \
+    && .venv/bin/python -m compileall -q hibana/model/flashnext/moe.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
