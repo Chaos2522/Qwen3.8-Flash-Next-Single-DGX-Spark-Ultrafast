@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 11:06 PM Eastern.** The 1 MP trial finished all 153 requests with zero errors. The gateway restored stock v7 and returned text. The 4 MP trial uses the same image, pages, and request settings.
+**2026-11-29, 11:12 PM Eastern.** Both image caps completed all 153 requests per setting. The draft uses 4 MP by default after the accuracy and latency checks. The exact v1.0.0 and v1.2.0 release sources are staged for throughput testing.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -26,7 +26,17 @@ The frozen sample uses 20 receipts above 1 MiPx and 20 at or below it. The selec
 
 Compare exact field match, per-page prefill, available system memory, and 512-token text decode. Change the default only if the accuracy gain exceeds the repeat spread, all pages stay under ten seconds, and every run completes above the 12 GiB memory floor.
 
-At 1 MP, all three repeats matched 63/76 labeled receipt fields and 48/50 A4 fields. Working-set peak was 94.57 GiB in the CUDA allocator and minimum host memory available was 15,558,100 KiB. The longest page request took 1.53 seconds. The three 512-token English decode rates were 96.19, 100.51 and 100.34 tok/s. The [per-request receipt](receipts/vision-1mp/requests.jsonl) holds engine-reported prefill separately from time to first token, which includes image processing.
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| 1 MP, 1 GiB workspace | Labeled receipt fields, A4 fields | 63/76, 48/50 | Same on all three repeats | Keep as an option |
+| 4 MP, 3 GiB workspace | Labeled receipt fields, A4 fields | 64/76, 50/50 | Same on all three repeats | Use as the draft default |
+| 1 MP / 4 MP | Median engine prefill, receipts | 0.437 / 0.468 s | Repeat medians 0.436–0.440 / 0.466–0.468 s | 4 MP takes longer |
+| 1 MP / 4 MP | Median engine prefill, A4 | 0.421 / 1.226 s | Repeat medians 0.418–0.421 / 1.223–1.427 s | Slowest page request 1.53 / 3.81 s, both under 10 s |
+| 1 MP / 4 MP | Peak CUDA allocated and reserved | 94.57 / 93.07 GiB allocated, 95.52 / 94.63 GiB reserved | Cumulative server peaks | No allocation failures |
+| 1 MP / 4 MP | Lowest host memory available | 14.84 / 14.79 GiB | Sampled through each run | Both above the 12 GiB floor |
+| 1 MP / 4 MP | 512-token English decode median | 100.34 / 98.92 tok/s | 96.19–100.51 / 95.58–99.95 tok/s | Difference within repeat spread |
+
+The receipts report engine-prefill time and client time to first token separately. Client timing includes image processing. Exact field scoring strips surrounding whitespace and normalizes Unicode to NFC. The receipt accuracy denominator counts only labeled fields. The runs kept all other settings fixed. [1 MP per-request results](receipts/vision-1mp/requests.jsonl) · [4 MP per-request results](receipts/vision-4mp/requests.jsonl)
 
 The first restore attempt used Compose start and hit a stale Docker network. The existing gateway launcher restored the same v7 service and [returned text](receipts/vision-1mp/restoration.json). Subsequent trials restore through the gateway launcher.
 
@@ -42,6 +52,10 @@ Add `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` for omitted fields on the OpenAI a
 
 Reproduce the long tool-result link and six-line path cases before changing the visible-text thresholds. Compare with the initial 8/12/0.30 settings, separate natural stops from guard stops, and screen for actual repeat cycles and tool-call completion. [Issue #18](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/18)
 
+The candidate guard stopped a three-token cycle at 72 tokens and a 30-token cycle at 160 tokens. It left tool calls unchanged in replay, including when the first token came from prefill. These are direct token-replay results. [Guard replay](receipts/guard-token-replay.json)
+
 ## Stale kernel locks
 
 Interrupt a real extension compile in a separate kernel cache, then repeat startup and record the log and recovered request. Verify that a competing live compile keeps its lock. [Issue #19](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/19)
+
+Spark rejected a file lease with another process holding the test lock open and granted the lease after that process exited. This preflight used a separate test file. [Lease preflight](receipts/kernel-lease-preflight.json)

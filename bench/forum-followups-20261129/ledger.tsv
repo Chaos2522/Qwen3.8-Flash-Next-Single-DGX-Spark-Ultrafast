@@ -7,3 +7,8 @@ time_eastern	task	image	settings	metric	result	decision
 2026-11-29 11:04 PM EST	vision	d474b74d-v8	1 MP; greedy; repeat 2	receipt fields; A4 fields; English tok/s	63/76; 48/50; 100.51	Valid baseline
 2026-11-29 11:04 PM EST	vision	d474b74d-v8	1 MP; greedy; repeat 3	receipt fields; A4 fields; English tok/s	63/76; 48/50; 100.34	Valid baseline
 2026-11-29 11:06 PM EST	restore	d474b74d-v7	gateway launcher after stale Docker network	HTTP; text returned; minimum available host memory	200; yes; 16269136 KiB	Stock restored
+2026-11-29 11:07 PM EST	guard	n/a	8/12/0.30; 8-token speculative batches	periodic stops; tool tokens preserved	3-token cycle at 72; 30-token cycle at 160; both tool bodies preserved	Proceed to live copy tests
+2026-11-29 11:08 PM EST	kernel lock	n/a	Spark lab filesystem; process holding lock file	write lease with holder; after exit	rejected; granted	Proceed to interrupted compile test
+2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 1	receipt fields; A4 fields; English tok/s	64/76; 50/50; 95.58	Pass
+2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 2	receipt fields; A4 fields; English tok/s	64/76; 50/50; 99.95	Pass
+2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 3	receipt fields; A4 fields; English tok/s	64/76; 50/50; 98.92	Use 4 MP default; keep 1 MP option

@@ -19,7 +19,12 @@ case ${SSD:-on} in
   *) echo "SSD must be on or off (got $SSD)" >&2; exit 2 ;;
 esac
 export HIBANA_HOST_FLOOR_GIB=${HOST_FLOOR_GIB:-12}
-export HIBANA_VISION_MAX_PIXELS=${HIBANA_VISION_MAX_PIXELS:-${VISION_MAX_PIXELS:-1048576}}
+export HIBANA_VISION_MAX_PIXELS=${HIBANA_VISION_MAX_PIXELS:-${VISION_MAX_PIXELS:-4194304}}
+export HIBANA_DEFAULT_TEMPERATURE=${HIBANA_DEFAULT_TEMPERATURE:-${DEFAULT_TEMPERATURE:-}}
+export HIBANA_DEFAULT_TOP_P=${HIBANA_DEFAULT_TOP_P:-${DEFAULT_TOP_P:-}}
+for name in "${!HIBANA_TG_@}" HIBANA_THINK_GUARD; do
+  [[ -n ${!name:-} ]] || unset "$name"
+done
 
 # TUNING=v1.1 (default, PROFILE=fast only): the distilled MTP draft head, the repetition guard with its late </think>
 # ramp, and the GB10 kernel and routing settings from patch 0004, with lightly relaxed speculative acceptance (Hibana's

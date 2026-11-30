@@ -74,10 +74,11 @@ def chat(url, content, limit):
         "finish_reason": finish_reason, "completion_tokens": tokens, "prompt_tokens": usage["prompt_tokens"],
         "cached_prompt_tokens": usage["prompt_tokens_details"]["cached_tokens"],
         "ttft_s": round(first - start, 6), "request_s": round(elapsed, 6),
-        "engine_prefill_s": usage["hibana_bench_prefill_s"],
-        "cuda_peak_allocated_gib": usage["hibana_bench_cuda_peak_allocated_gib"],
-        "cuda_peak_reserved_gib": usage["hibana_bench_cuda_peak_reserved_gib"],
     }
+    for metric in ("engine_prefill_s", "cuda_peak_allocated_gib", "cuda_peak_reserved_gib"):
+        key = "hibana_bench_prefill_s" if metric == "engine_prefill_s" else f"hibana_bench_{metric}"
+        if key in usage:
+            result[metric] = usage[key]
     if last > first:
         result["decode_tok_s"] = round((tokens - 1) / (last - first), 4)
     return "".join(pieces), result
@@ -151,6 +152,8 @@ def run(url, directory, destination):
                     else:
                         data = vision_request(url, case, directory)
                     row.update(data)
+                    if "engine_prefill_s" not in data:
+                        raise ValueError("lab prefill instrumentation unavailable")
                     if data["cached_prompt_tokens"] != 0:
                         raise ValueError("expected cold prefill after cache flush")
                 except urllib.error.HTTPError as error:

@@ -207,7 +207,11 @@ Put overrides in `.env` (see `.env.example`).
 | `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs. `throughput`: `fast` tuned for many requests |
 | `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35). `v1.1-exact` is the same with exact acceptance. `stock` serves Hibana's own `fast`, as in v1.0.0 |
 | `VISION` | `1` | `1` loads the vision tower (0.84 GiB) and accepts images; `0` serves text only |
-| `VISION_MAX_PIXELS` | `1048576` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. At 4,194,304 pixels the vision workspace reserves 3 GiB, up from 1 GiB at the default |
+| `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
+| `DEFAULT_TEMPERATURE` | unset | Optional default for omitted temperature. Use a finite value of 0 or higher. Explicit request values win, including 0 |
+| `DEFAULT_TOP_P` | unset | Optional default for omitted top-p. Use a number in (0, 1]. Explicit request values win |
+| `HIBANA_THINK_GUARD` | profile's | `1` enables the repetition guard, `0` disables it. Fast v1.1 tuning enables it |
+| `HIBANA_TG_LONG_VIS_K` / `HIBANA_TG_LONG_VIS_HARD_K` / `HIBANA_TG_LONG_VIS_NOV_MAX` | `8` / `12` / `0.30` | Visible-text repetition counts and novelty threshold. Compose also forwards the other `HIBANA_TG_*` settings listed in `compose.yaml` |
 | `DRAFT_VOCAB` | 98,304 (`v1.1*`), 131,072 (`stock`) | The drafter picks from the most common tokens (+3–10% on English and code in our tests); verification still uses the full vocabulary. Set `0` for mostly non-English text |
 | `DRAFT_HEAD_REPO` | `prestonlogan/Qwen3.8-Flash-Next-MTP-Draft-Head` | Hugging Face repo the download service fetches the distilled draft head from (SHA-256 checked) |
 | `MTP_QSA_GUIDE` | `1` (`v1.1*`) | Target-guided long-context draft attention. Set `0` to disable it |
@@ -226,7 +230,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies, SSD tier, logs |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v8` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v10` | Engine image tag |
 
 ## Quality and limits
 
@@ -261,21 +265,27 @@ Put overrides in `.env` (see `.env.example`).
   effectively flat. A unique 32K prompt prefilled at 3,435 against 3,151 tok/s, 9.0 percent faster. At 63K it was
   3,147 against 3,225 tok/s, 2.4 percent slower.
 - **The repetition guard ends a generation that is looping** (finish reason `stop`) instead of letting it run to
-  `max_tokens`. Set `HIBANA_THINK_GUARD=0` to turn it off.
+  `max_tokens`. It leaves speculative rounds containing tool arguments intact. Set `HIBANA_THINK_GUARD=0` to turn it off.
+- **Kernel builds:** startup logs the PyTorch extension name before loading or compiling it. If a first compile
+  was interrupted, the next start checks the old lock with a Linux file lease before removing it. An open lock
+  from another build is preserved. The compiled files in the kernel cache stay in place.
 - **Don't raise `HIBANA_ACCEPT_SOFT` above the default.** At 1.0–3.0 decoding is 20–60% faster, but in our tests long
   thinking fell into repetition loops and ended with no answer in 1 of 5 to 1 of 3 runs of an agent task. v1.1.0 uses
   0.35; Hibana's own `fast` and v1.0.0 use 0.5.
 - **Images:** inline base64 only, up to 32 MiB encoded and 100 per request, each resized to at most
   `VISION_MAX_PIXELS`. The image cache distinguishes inputs processed under different pixel limits.
-  No video. One Spark only (no two-Spark tensor parallel with vision). Checked with our own text and image prompts
-  (`tools/check.py` and a 22-prompt correctness set); no standard image benchmark (MMMU, ChartQA) has been run yet.
+  On 40 CORD receipts, 4 MP read 64/76 labeled fields versus 63/76 at 1 MP. On ten 200 DPI A4 pages, it read
+  50/50 versus 48/50, with a slowest page request of 3.81 s and text decode within repeat spread.
+  The 1 MP option keeps the shorter image prefill and smaller workspace. One Spark only. No video.
+  [OCR settings and measurements](bench/forum-followups-20261129/STATUS.md#vision-resolution)
 - **Non-English text:** the draft-vocabulary shortlist lowers draft acceptance on scripts outside the common tokens.
   Set `DRAFT_VOCAB=0` if most of your traffic is not English or code. Hibana leaves it off for this reason. A user's
   measurement on one Spark with `TUNING=v1.1`: Slovak decode 70.1 tok/s with the shortlist against 86.5 with
   `DRAFT_VOCAB=0`, while English went 130.5 against 115.0.
 - Port 8888 is shared with other Spark recipes: stop the one that serves it first.
 - The API has no key check and listens on the LAN. Keep it there.
-- An omitted `temperature` means 1.0 with top_p 0.95 and top_k 20, the model's generation config.
+- With the startup settings unset, an omitted chat temperature means 1.0 with top_p 0.95 and top_k 20.
+  The raw `/generate` and `/v1/completions` routes keep their greedy temperature default.
 
 ### Long context
 

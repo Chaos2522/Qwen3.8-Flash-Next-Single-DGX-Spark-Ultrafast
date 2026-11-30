@@ -56,31 +56,32 @@ def write_receipt(path, payload):
         receipt.write("\n")
 
 
-def launch(cap, name, trial):
+def launch(name, trial, *, image, settings, recipe, server):
     cache = Path.home() / ".cache"
     (trial / "ssd").mkdir(mode=0o700)
     env = {
         "PROFILE": "fast", "TUNING": "v1.1", "PROPOSER": "mtp",
         "CONTEXT": "262144", "HOST": "127.0.0.1", "PORT": str(LAB_PORT),
-        "HIBANA_VISION": "1", "VISION_MAX_PIXELS": str(cap), "HOST_FLOOR_GIB": "12",
+        "HIBANA_VISION": "1", "HOST_FLOOR_GIB": "12",
         "HIBANA_HF_CACHE": "/hf", "HF_HUB_OFFLINE": "1", "HIBANA_RESULTS": "/data",
-        "HIBANA_SSD_DIR": "/bench-ssd",
+        "HIBANA_SSD_DIR": "/bench-ssd", **settings,
     }
     mounts = {
-        SPRINT / "recipe/tools/serve.sh": ("/serve.sh", True),
-        SPRINT / "bench-server.py": ("/opt/hibana/hibana/api/server.py", True),
+        recipe / "tools/serve.sh": ("/serve.sh", True),
         cache / "huggingface": ("/hf", True),
         cache / "hibana-flashnext": ("/data", False),
         cache / "hibana-flashnext/kernels": ("/root/.cache", False),
         trial / "ssd": ("/bench-ssd", False),
     }
+    if server is not None:
+        mounts[server] = ("/opt/hibana/hibana/api/server.py", True)
     args = ["docker", "run", "-d", "--name", name, "--init", "--gpus", "all",
             "--network", "host", "--ipc", "host", "--ulimit", "memlock=-1", "--ulimit", "stack=67108864"]
     for key, value in env.items():
         args += ["--env", f"{key}={value}"]
     for source, (target, readonly) in mounts.items():
         args += ["--mount", f"type=bind,source={source},target={target}" + (",readonly" if readonly else "")]
-    return subprocess.Popen([*args, "--entrypoint", "bash", IMAGE, "/serve.sh"],
+    return subprocess.Popen([*args, "--entrypoint", "bash", image, "/serve.sh"],
                             stdout=subprocess.DEVNULL)
 
 
@@ -92,8 +93,8 @@ def guard(name, available):
         raise RuntimeError("The gateway started stock v7 during the lab trial")
 
 
-def run(cap, name, trial):
-    receipt = {"cap_pixels": cap, "image": IMAGE, "memory_floor_kib": FLOOR_KIB}
+def run_bench(name, trial, *, image, settings, recipe, worker, server=None):
+    receipt = {"image": image, "settings": settings, "memory_floor_kib": FLOOR_KIB}
     low = available_kib()
     child = None
     try:
@@ -101,7 +102,7 @@ def run(cap, name, trial):
             raise RuntimeError("Lab preflight requires the memory floor and an unused instance name and port")
         write_receipt(trial / "claimed.json", {"container": name})
         stop(STOCK_NAME)
-        child = launch(cap, name, trial)
+        child = launch(name, trial, image=image, settings=settings, recipe=recipe, server=server)
         deadline = time.monotonic() + 360
         while time.monotonic() < deadline:
             available = available_kib()
@@ -117,10 +118,7 @@ def run(cap, name, trial):
 
         with (trial / "memory.tsv").open("x", buffering=1) as samples:
             samples.write("unix_time\tavailable_kib\n")
-            child = subprocess.Popen([
-                sys.executable, "-B", str(SPRINT / "vision_trial.py"), "run", LAB_URL,
-                str(SPRINT / "corpora/inputs-v2"), str(trial / "requests.jsonl"),
-            ])
+            child = subprocess.Popen(worker)
             next_docker_check = 0.0
             while child.poll() is None:
                 available = available_kib()
@@ -194,7 +192,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "run":
             try:
-                return run({"1mp": 1024**2, "4mp": 2048**2}[args.cap], name, trial)
+                cap = {"1mp": 1024**2, "4mp": 2048**2}[args.cap]
+                return run_bench(
+                    name, trial, image=IMAGE, settings={"VISION_MAX_PIXELS": str(cap)},
+                    recipe=SPRINT / "recipe", server=SPRINT / "bench-server.py",
+                    worker=[sys.executable, "-B", str(SPRINT / "vision_trial.py"), "run", LAB_URL,
+                            str(SPRINT / "corpora/inputs-v2"), str(trial / "requests.jsonl")],
+                )
             finally:
                 recover(name, trial)
         recover(name, trial)
