@@ -16,6 +16,7 @@ Last updated: 2026-11-30 3:18 PM ET
   - Code T=1.0 (sampled): **137.3 to 150.7 tok/s** (+13.7% to +24.8% vs control 120.8; peak 166.0)
   - 4 requests T=0: **451.4 tok/s total** (+52.3% vs published 296.3)
   - 4 requests T=1.0 (sampled): **274.7 tok/s total** (+34.0% vs published 205.0)
+  - 100K context (100,460 prompt tokens): **123.0 tok/s** sampled T=1.0 (+21.8% vs published v1.2.0 101.0), **147.6 tok/s** greedy T=0.
   - `tools/check.py` (clean `d474b74d-v19`): all checks passed (thinking, tool calls, streaming, Dutch, image input), speed **215.8 tok/s** (743 tokens in 3.4 s), image speed **85.5 tok/s**.
 - **Kept changes (all in `d474b74d-v19`):**
   1. **Patch 0011 (`0011-accept-soft-gate.patch`):** Backported upstream Hibana `fa32d14c` (top-K and margin gate on sampled soft acceptance). Set `HIBANA_ACCEPT_SOFT=2.0` with `HIBANA_ACCEPT_SOFT_GATE=3:2.0` in `TUNING=v1.1`.
