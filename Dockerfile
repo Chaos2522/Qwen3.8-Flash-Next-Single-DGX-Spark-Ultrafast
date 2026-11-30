@@ -77,6 +77,9 @@ RUN git apply /opt/patches/0011-accept-soft-gate.patch \
 RUN git apply /opt/patches/0012-moe-shared-overlap.patch \
     && grep -q 'HIBANA_MOE_OVERLAP' hibana/model/flashnext/moe.py \
     && .venv/bin/python -m compileall -q hibana/model/flashnext/moe.py
+# 0013: spell out the QSA scorer FP32 FMA order (upstream 75fba22b, faster on Triton 3.7 and 3.8).
+RUN git apply /opt/patches/0013-qsa-scorer-fma.patch \
+    && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.

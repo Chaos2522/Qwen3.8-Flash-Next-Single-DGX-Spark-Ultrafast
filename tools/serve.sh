@@ -49,7 +49,7 @@ if [[ $profile == fast && $tuning == v1.1* ]]; then
   done
   v11=(
     # Speculation: acceptance rule for this TUNING, the distilled draft head, a measured draft-step cost.
-    "${accept[@]}" HIBANA_SPEC_STEP_COST=0.055 HIBANA_VISION_SPEC=1
+    "${accept[@]}" HIBANA_SPEC_STEP_COST=0.045 HIBANA_VISION_SPEC=1
     HIBANA_MTP_QSA_GUIDE=1 HIBANA_QSA_GUIDE_LAYER=43
     HIBANA_MTP_QSA_GUIDE_LOCAL=14336 HIBANA_MTP_QSA_GUIDE_WIDTH=2048 HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT=65536
     HIBANA_MTP_WEIGHTS=$head_dir/mtp-t35-overlap-body.pt HIBANA_MTP_W3_EXPERTS=1
