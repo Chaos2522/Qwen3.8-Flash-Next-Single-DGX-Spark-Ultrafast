@@ -52,6 +52,7 @@ def worker(trial):
     result["slovak_tok_s"] = statistics.median(result["decode"][f"sk-{i:02d}"]["median"] for i in range(1, 11))
     write_receipt(trial / "decode.json", result)
 
+    suites = {}
     for name, mode in (("full", "--hardmode"), ("hard", "--hardmode-only")):
         report = trial / f"teb-{name}.json"
         flush(LAB_URL)
@@ -61,9 +62,22 @@ def worker(trial):
             "--json-file", str(report), "--output-dir", str(trial / f"reports-{name}"),
         ]
         with (trial / f"teb-{name}.log").open("xb") as output:
-            subprocess.run(command, cwd=trial, stdout=output, stderr=subprocess.STDOUT, check=True)
+            proc = subprocess.run(command, cwd=trial, stdout=output, stderr=subprocess.STDOUT)
         if not report.is_file():
             raise RuntimeError(f"missing tool-eval report for {name}")
+        scored = json.loads(report.read_text())
+        safety_passed = scored.get("safety_gate", {}).get("passed")
+        if proc.returncode != 0 and not (proc.returncode == 2 and safety_passed is False):
+            raise RuntimeError(f"tool-eval failed for {name} (exit {proc.returncode})")
+        aggregate = scored["trial_statistics"]
+        suites[name] = {
+            "median": aggregate["final_score_median"],
+            "mean": aggregate["final_score_mean"],
+            "stddev": aggregate["final_score_stddev"],
+            "ci95": aggregate["final_score_ci95"],
+            "safety_gate_passed": safety_passed,
+        }
+    write_receipt(trial / "teb-summary.json", suites)
     return 0
 
 

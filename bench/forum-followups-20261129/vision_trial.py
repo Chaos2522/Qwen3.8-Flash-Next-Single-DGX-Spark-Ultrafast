@@ -38,12 +38,14 @@ def flush(url):
         response.read()
 
 
-def chat(url, content, limit):
+def chat(url, content, limit, *, temperature=0, seed=42):
     body = {
         "model": "flashnext", "messages": [{"role": "user", "content": content}],
-        "stream": True, "stream_options": {"include_usage": True}, "temperature": 0,
-        "seed": 42, "max_tokens": limit, "chat_template_kwargs": {"enable_thinking": False},
+        "stream": True, "stream_options": {"include_usage": True},
+        "seed": seed, "max_tokens": limit, "chat_template_kwargs": {"enable_thinking": False},
     }
+    if temperature is not None:
+        body["temperature"] = temperature
     req = request(url, "/v1/chat/completions", body)
     start = time.perf_counter()
     first = last = finish_reason = usage = None
@@ -79,6 +81,8 @@ def chat(url, content, limit):
         key = "hibana_bench_prefill_s" if metric == "engine_prefill_s" else f"hibana_bench_{metric}"
         if key in usage:
             result[metric] = usage[key]
+    if "hibana_bench_request_id" in usage:
+        result["request_id"] = usage["hibana_bench_request_id"]
     if last > first:
         result["decode_tok_s"] = round((tokens - 1) / (last - first), 4)
     return "".join(pieces), result

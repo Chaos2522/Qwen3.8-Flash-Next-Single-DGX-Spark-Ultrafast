@@ -12,3 +12,7 @@ time_eastern	task	image	settings	metric	result	decision
 2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 1	receipt fields; A4 fields; English tok/s	64/76; 50/50; 95.58	Pass
 2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 2	receipt fields; A4 fields; English tok/s	64/76; 50/50; 99.95	Pass
 2026-11-29 11:12 PM EST	vision	d474b74d-v8	4 MP; greedy; repeat 3	receipt fields; A4 fields; English tok/s	64/76; 50/50; 98.92	Use 4 MP default; keep 1 MP option
+2026-11-29 11:13 PM EST	restore	d474b74d-v7	gateway launcher after 4 MP	HTTP; text returned; minimum available host memory	200; yes; 15700700 KiB	Stock restored
+2026-11-29 11:14 PM EST	throughput	forum-v1.0.0	exact recipe tag v1.0.0	build exit; minimum available host memory	0; 15609116 KiB	Book matched release repeats
+2026-11-29 11:14 PM EST	throughput	forum-v1.2.0	exact recipe tag v1.2.0	build exit; minimum available host memory	0; 15522544 KiB	Book matched release repeats
+2026-11-29 11:14 PM EST	candidate	d474b74d-v10	draft sampling defaults, guard, kernel recovery, and 4 MP cap	build exit; minimum available host memory	0; 15505496 KiB	Proceed to behavioral tests

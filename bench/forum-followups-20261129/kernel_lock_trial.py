@@ -1,0 +1,124 @@
+"""Interrupt and restart the actual Hibana CUDA extension in an isolated cache."""
+import argparse
+import fcntl
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from spark_vision import (
+    FLOOR_KIB, GPU_LOCK, SPRINT, STOCK_NAME, available_kib, container, guard, recover, stop, write_receipt,
+)
+
+
+IMAGE = "hibana-flashnext-vision:d474b74d-v10"
+FIRST = "forum-kernel-interrupted"
+RETRY = "forum-kernel-restart"
+TRIAL = SPRINT / "receipts/forum-kernel-lock"
+LEGACY_LOAD = """
+from hashlib import sha256
+from hibana.kernels.hyper_mix_cuda import _SRC_V2
+from torch.utils.cpp_extension import load
+rev = sha256(_SRC_V2.read_bytes()).hexdigest()[:16]
+load(name=f'hibana_hyper_mix_v2_{rev}', sources=[str(_SRC_V2)],
+     extra_cuda_cflags=['-O3', '--use_fast_math'], verbose=True)
+"""
+PATCHED_LOAD = """
+from hibana.kernels.hyper_mix_cuda import _mod_v2
+print(f'recovered_extension={_mod_v2().__name__}', flush=True)
+"""
+
+
+def docker_args(cache):
+    return ["--network", "none", "--gpus", "all", "--mount", f"type=bind,source={cache},target=/root/.cache",
+            "--env", "MAX_JOBS=1", "--env", "TORCH_CUDA_ARCH_LIST=12.1a", "--entrypoint", "python"]
+
+
+def launch(name, cache, code):
+    subprocess.run(["docker", "run", "-d", "--name", name, *docker_args(cache), IMAGE, "-B", "-c", code],
+                   check=True, timeout=30, stdout=subprocess.DEVNULL)
+
+
+def wait_for_compile(cache, result):
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        available = available_kib()
+        result["minimum_available_kib"] = min(result["minimum_available_kib"], available)
+        guard(FIRST, available)
+        locks = list(cache.glob("torch_extensions/*/hibana_hyper_mix_v2_*/lock"))
+        process = subprocess.run(["docker", "top", FIRST, "-eo", "comm"], text=True, capture_output=True, timeout=10)
+        compilers = [x for x in process.stdout.splitlines() if x.strip() in {"nvcc", "cc1plus", "cicc", "ptxas"}]
+        if len(locks) == 1 and compilers:
+            return locks[0], sorted(set(x.strip() for x in compilers))
+        if container(FIRST) in {"dead", "exited"}:
+            raise RuntimeError("Original build exited before it could be interrupted")
+        time.sleep(0.2)
+    raise RuntimeError("Did not observe the compiler running and holding its lock")
+
+
+def run():
+    cache = TRIAL / "cache"
+    cache.mkdir(mode=0o700)
+    result = {"image": IMAGE, "memory_floor_kib": FLOOR_KIB, "minimum_available_kib": available_kib()}
+    if result["minimum_available_kib"] < FLOOR_KIB or container(FIRST) or container(RETRY):
+        raise RuntimeError("Kernel trial needs unused names and memory above the floor")
+    write_receipt(TRIAL / "claimed.json", {"container": FIRST})
+    try:
+        stop(STOCK_NAME)
+        launch(FIRST, cache, LEGACY_LOAD)
+        lock, processors = wait_for_compile(cache, result)
+        inode = lock.stat().st_ino
+        extension = lock.parent.name
+        assert re.fullmatch(r"hibana_hyper_mix_v2_[0-9a-f]{16}", extension)
+        container_path = Path("/root/.cache") / lock.relative_to(cache)
+        busy = subprocess.run(["docker", "run", "--rm", *docker_args(cache), IMAGE, "-B", "-m",
+                               "hibana.kernels.jit", str(container_path)], capture_output=True, timeout=20)
+        if busy.returncode != 75 or lock.stat().st_ino != inode:
+            raise RuntimeError("Live compiler lock was not preserved by the lease check")
+        result.update(extension=extension, compilers_observed=processors, live_lock_preserved=True)
+
+        subprocess.run(["docker", "kill", FIRST], check=True, timeout=20, stdout=subprocess.DEVNULL)
+        first_status = subprocess.check_output(["docker", "inspect", "--format", "{{.State.ExitCode}}", FIRST], text=True)
+        if lock.stat().st_ino != inode or container(FIRST) != "exited" or first_status.strip() != "137":
+            raise RuntimeError("Interrupted compiler did not leave the original lock behind")
+        result.update(abandoned_baton_inode=inode, interrupted_exit_code=137)
+        launch(RETRY, cache, PATCHED_LOAD)
+        deadline = time.monotonic() + 1200
+        while container(RETRY) == "running" and time.monotonic() < deadline:
+            available = available_kib()
+            result["minimum_available_kib"] = min(result["minimum_available_kib"], available)
+            guard(RETRY, available)
+            time.sleep(0.3)
+        status = subprocess.check_output(["docker", "inspect", "--format", "{{.State.ExitCode}}", RETRY], text=True)
+        logs = subprocess.check_output(["docker", "logs", RETRY], stderr=subprocess.STDOUT, text=True)
+        if container(RETRY) != "exited" or status.strip() != "0":
+            raise RuntimeError("Restarted build did not exit successfully")
+        keys = (f"torch extension {extension}: checking build cache",
+                f"torch extension {extension}: removed abandoned lock", f"recovered_extension={extension}")
+        if not all(key in logs for key in keys) or lock.exists() or not (lock.parent / (extension + ".so")).is_file():
+            raise RuntimeError("Restarted build lacks recovered library or lock-removal evidence")
+        result.update(log_lines=list(keys), restarted_exit_code=0, library_loaded=True)
+        return 0
+    finally:
+        write_receipt(TRIAL / "kernel-lock.json", result)
+
+
+def restore():
+    if (TRIAL / "claimed.json").exists():
+        stop(RETRY)
+        recover(FIRST, TRIAL)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["run", "recover"])
+    args = parser.parse_args()
+    with GPU_LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action == "run":
+            try:
+                raise SystemExit(run())
+            finally:
+                restore()
+        else:
+            restore()
