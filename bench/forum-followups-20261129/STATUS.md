@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-30, 03:12 AM Eastern.** Final image smoke passed. [final-smoke-d474b74d-v12](receipts/final-smoke-d474b74d-v12/).
+**2026-11-30, 03:12 AM Eastern.** All five decisions are recorded. The final image passed the official check and all three smoke requests. Stock v7 is serving again and the gateway returned text. [Final image checks](receipts/final-smoke-d474b74d-v12/) · [Stock gateway check](receipts/final-gateway.json) · [Draft PR #20](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/pull/20)
 
 [Forum thread, page 2, post #39](https://forums.developer.nvidia.com/t/qwen3-8-flash-next-at-101-tok-s-on-one-dgx-spark-with-image-input-hibana-fast-docker-compose/389731?page=2) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -52,10 +52,17 @@ The release images were built from the exact tags and carry separate lab tags. B
 |---|---|---|---|---|---|
 | 1 | 85 / 87 | 79 / 81 | 93.95 / 94.63 | 64.25 / 64.56 | [v1.0.0](receipts/throughput-v1.0.0-1/) · [v1.2.0](receipts/throughput-v1.2.0-1/) |
 | 2 | 85 / 87 | 79 / 81 | 93.91 / 95.07 | 64.32 / 65.00 | [v1.0.0](receipts/throughput-v1.0.0-2/) · [v1.2.0](receipts/throughput-v1.2.0-2/) |
+| 3 | 85 / 87 | 79 / 81 | 93.85 / 95.03 | 64.27 / 64.99 | [v1.0.0](receipts/throughput-v1.0.0-3/) · [v1.2.0](receipts/throughput-v1.2.0-3/) |
 
-The raw reports for both pairs agree on the benchmark build, ordered scenario list, and configuration fingerprint within each suite. All four runs triggered the benchmark's safety gate in both suites. The third pair is underway.
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| v1.0.0 / v1.2.0 | Full-suite score | 85 / 87 | Each release scored the same in all three repeats | +2 points on v1.2.0 |
+| v1.0.0 / v1.2.0 | Hard-mode score | 79 / 81 | Each release scored the same in all three repeats | The two-point gap is below four points |
+| v1.0.0 / v1.2.0 | Median English decode | 93.91 / 95.03 tok/s | 93.85–93.95 / 94.63–95.07 tok/s | +1.19% on v1.2.0 |
+| v1.0.0 / v1.2.0 | Median Slovak decode | 64.27 / 64.99 tok/s | 64.25–64.32 / 64.56–65.00 tok/s | The 1.12% gap is below 3% |
+| Both releases | Throughput regression | Not reproduced | Six valid repeats on one Spark | Stop at the planned gate |
 
-After all six release runs, `python3 bench/forum-followups-20261129/summarize_trials.py throughput` checks the run settings, memory floor, gateway restoration, and coverage before reporting release medians, spread, and the regression gate. [Receipt checker](summarize_trials.py)
+All 12 raw reports used the same benchmark build and the same ordered scenarios and configuration fingerprint within each suite. Both suites flagged the safety gate in each of the six release runs. Raw reports remain on Spark under the trial directories. The decision receipt records their hashes and matched settings. `python3 bench/forum-followups-20261129/summarize_trials.py throughput` recomputes the release medians, spread, and regression gate from the compact receipts. [Decision and raw-report audit](receipts/throughput-decision.json) · [Receipt checker](summarize_trials.py)
 
 ## Server temperature default
 
@@ -90,7 +97,7 @@ With the same document ID in every URL, the original guard stopped at token 129 
 
 | Setting | Metric | Result | Spread | Decision |
 |---|---|---|---|---|
-| v8 and v12, shared-ID slides in a single user message | Guard stops and complete 30-link replies | v8 stopped 9/10 and completed 0/10. v12 stopped 0/10 and completed 9/10 | On seed 43 both builds reached the 2,300-token output cap with the same reply hash, zero links and no guard event | The guard stopped cutting slide copies. The end-to-end zero-cut gate still needs the tool-message confirmation |
+| v8 and v12, shared-ID slides in a single user message | Guard stops and complete 30-link replies | v8 stopped 9/10 and completed 0/10. v12 stopped 0/10 and completed 9/10 | On seed 43 both builds reached the 2,300-token output cap with the same reply hash, zero links and no guard event | The guard stopped cutting slide copies. The subsequent tool-message test checks end-to-end completion |
 | v8 and v12, exact 124-character path | Guard stops and complete six-line replies | v8 stopped 10/10 and completed 0/10. v12 stopped 0/10 and completed 10/10 | Identical counts across all ten repeats on each build | Path gate passed |
 | v8 and v12, fast profile with 512-token decode | Median text decode | 94.48 and 94.13 tok/s respectively, a 0.36% decrease | 92.35–94.56 and 91.99–94.26 tok/s | Within the 1% limit and the observed ranges overlapped |
 
@@ -135,14 +142,23 @@ I reproduced the stale lock by killing the first PyTorch extension compile on a 
 
 ## Final image and stock restoration
 
-The final check uses the uninstrumented image and the recipe's default fast profile with vision enabled. Run `tools/check.py` and separate text, image, and tool-call requests. Record the running image ID, check outcomes, and the hashes of the check script and log. Then restore stock v7 through the gateway, confirm a text reply and verify that the lab is idle and the GPU lock has been released. The final check waits for the throughput decision so it runs against the image this PR will deliver. [Smoke runner](final_smoke.py)
+| Setting | Metric | Result | Spread | Decision |
+|---|---|---|---|---|
+| Uninstrumented v12, default fast profile with vision enabled | `tools/check.py` and separate text, image, and tool-call requests | Official check exited 0. All three independent requests passed | One smoke run, with 14.94 GiB minimum available | Final image passed |
+| Stock v7, `compose.yaml` and `vision-enabled.yml` | Gateway text, lab unit state and GPU lock | Restore and independent recheck both returned HTTP 200 with text. Lab idle and GPU lock free | Independent recheck at 3:12 AM Eastern | Stock is serving |
+
+The smoke receipt identifies the running image by digest and records the script and log hashes. The raw `tools/check.py` log is under the final smoke trial on Spark. [Smoke runner](final_smoke.py) · [Smoke receipt](receipts/final-smoke-d474b74d-v12/smoke.json) · [Restoration receipt](receipts/final-smoke-d474b74d-v12/restoration.json) · [Independent stock check](receipts/final-gateway.json)
 
 ## Draft forum reply
 
 @PTom08 I tested the configurable cap on 40 CORD receipts and ten A4 pages rendered at 200 DPI. At 4 MP the model read 64 of 76 labeled receipt fields and 50 of 50 A4 fields, up from 63 and 48 at 1 MP. The field scores were identical across three repeats at each cap. Median A4 prefill rose from 0.42 to 1.23 seconds, the slowest request took 3.81 seconds, and the lowest available memory at 4 MP was 14.79 GiB. The draft uses 4 MP and a 3 GiB workspace, and includes the cap in the image cache key. Set `VISION_MAX_PIXELS=1048576` for the old cap. [Measurements](#vision-resolution)
 
-The throughput comparison is pending the remaining matched runs on the exact v1.0.0 and v1.2.0 releases. [Method and evidence](#throughput-regression)
+On my Spark, the three exact v1.0.0 and v1.2.0 pairs scored 85 and 87 on the full suite, and 79 and 81 on hard mode. Median Slovak decode was 64.27 and 64.99 tok/s. I didn't reproduce the slowdown. I used the stock release images and ten Slovak prompts. Your runs used the local 4 MP vision change and one Slovak prompt. Both releases triggered the tool-eval safety checks here. [Throughput measurements](#throughput-regression)
 
 @jomark The draft adds `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P`. If you set them, they apply when the corresponding field is omitted. Explicit client values still win, including temperature zero. Leaving the settings unset keeps temperature 1.0 and top-p 0.95. The OpenAI and Anthropic checks passed, including the no-temperature agent request and its retry. [Sampling checks](#server-temperature-default)
 
 [Draft PR with measurements and settings](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/pull/20)
+
+## Pending review
+
+The forum reply, issue replies, and release publication await review. The lab files, model images, and shared kernel cache remain on Spark.
