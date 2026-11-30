@@ -79,3 +79,5 @@ With the same document ID in every URL, the original guard stopped at token 129 
 Interrupt a real extension compile in a separate kernel cache, then repeat startup and record the log and recovered request. Verify that a competing live compile keeps its lock. [Issue #19](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/19)
 
 Spark rejected a file lease with another process holding the test lock open and granted the lease after that process exited. This preflight used a separate test file. [Lease preflight](receipts/kernel-lease-preflight.json)
+
+The v12 probe preserved the held lock, removed it after the holder closed it, and logged the extension name. It also preserved a nonempty file, a hard link, and a symbolic link. This fixture ran on the lab filesystem before the interrupted first compile and server restart. [Patched probe receipt](receipts/kernel-probe-fixture.json)
