@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 10:58 PM Eastern.** Stock v7 returned text through the gateway. The v8 image built successfully, and 40 receipts and ten A4 pages are ready. This draft now also covers the visible-text repetition guard and interrupted kernel builds.
+**2026-11-29, 11:06 PM Eastern.** The 1 MP trial finished all 153 requests with zero errors. The gateway restored stock v7 and returned text. The 4 MP trial uses the same image, pages, and request settings.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -25,6 +25,10 @@ The NAVER CLOVA [CORD v2 test split](https://huggingface.co/datasets/naver-clova
 The frozen sample uses 20 receipts above 1 MiPx and 20 at or below it. The selection uses a fixed seed and scalar ground truth for total, subtotal and tax. Repeated amount values in the annotations have no single exact-match answer. The [input IDs and hashes](receipts/ocr-input-identities.json) identify both corpora without distributing images or annotations.
 
 Compare exact field match, per-page prefill, available system memory, and 512-token text decode. Change the default only if the accuracy gain exceeds the repeat spread, all pages stay under ten seconds, and every run completes above the 12 GiB memory floor.
+
+At 1 MP, all three repeats matched 63/76 labeled receipt fields and 48/50 A4 fields. Working-set peak was 94.57 GiB in the CUDA allocator and minimum host memory available was 15,558,100 KiB. The longest page request took 1.53 seconds. The three 512-token English decode rates were 96.19, 100.51 and 100.34 tok/s. The [per-request receipt](receipts/vision-1mp/requests.jsonl) holds engine-reported prefill separately from time to first token, which includes image processing.
+
+The first restore attempt used Compose start and hit a stale Docker network. The existing gateway launcher restored the same v7 service and [returned text](receipts/vision-1mp/restoration.json). Subsequent trials restore through the gateway launcher.
 
 ## Throughput regression
 

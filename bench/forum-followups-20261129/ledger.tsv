@@ -3,3 +3,7 @@ time_eastern	task	image	settings	metric	result	decision
 2026-11-29 10:55 PM EST	vision	d474b74d-v8	recipe Dockerfile; pinned upstream; six patches	build exit; minimum available host memory	0; 15475708 KiB	Use this image for both caps
 2026-11-29 10:55 PM EST	vision	n/a	CORD v2 test; three amount fields	ground-truth loader	Two annotations have lists for repeated amount labels	Filter to scalar labels before sampling
 2026-11-29 10:58 PM EST	vision	n/a	CORD stratified sample; synthetic A4 200 DPI	cases; receipt images above 1 MiPx	40 receipts; 10 A4 pages; 20 above 1 MiPx	Inputs frozen
+2026-11-29 11:04 PM EST	vision	d474b74d-v8	1 MP; greedy; repeat 1	receipt fields; A4 fields; English tok/s	63/76; 48/50; 96.19	Valid baseline
+2026-11-29 11:04 PM EST	vision	d474b74d-v8	1 MP; greedy; repeat 2	receipt fields; A4 fields; English tok/s	63/76; 48/50; 100.51	Valid baseline
+2026-11-29 11:04 PM EST	vision	d474b74d-v8	1 MP; greedy; repeat 3	receipt fields; A4 fields; English tok/s	63/76; 48/50; 100.34	Valid baseline
+2026-11-29 11:06 PM EST	restore	d474b74d-v7	gateway launcher after stale Docker network	HTTP; text returned; minimum available host memory	200; yes; 16269136 KiB	Stock restored

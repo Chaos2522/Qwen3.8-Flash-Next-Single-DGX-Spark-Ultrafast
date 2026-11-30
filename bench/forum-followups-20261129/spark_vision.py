@@ -7,14 +7,16 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vision_trial import request
 
 
 SPRINT = Path.home() / "experiments/forum-followups-20261129"
-STOCK = Path.home() / "experiments/hibana-flashnext-fast"
 STOCK_NAME = "hibana-flashnext"
+STOCK_IMAGE = "hibana-flashnext-vision:d474b74d-v7"
+STOCK_PATH = Path.home() / "experiments/hibana-flashnext-fast"
 IMAGE = "hibana-flashnext-vision:d474b74d-v8"
 FLOOR_KIB = 12 * 1024**2
 LAB_PORT = 18889
@@ -146,19 +148,39 @@ def recover(name, trial):
     if not (trial / "claimed.json").exists() or (trial / "restoration.json").exists():
         return
     stop(name)
-    command = ["docker", "compose", "-f", str(STOCK / "compose.yaml"),
-               "-f", str(STOCK / "vision-enabled.yml"), "start", "--wait", "--wait-timeout", "360", "hibana"]
-    subprocess.run(command, check=True, timeout=380, stdout=subprocess.DEVNULL)
     body = {
         "model": "qwen3.8-flash-next-hibana-fast", "temperature": 0,
         "max_tokens": 12, "chat_template_kwargs": {"enable_thinking": False},
         "messages": [{"role": "user", "content": "Reply with OK."}],
     }
-    with urllib.request.urlopen(request(GATEWAY_URL, "/v1/chat/completions", body), timeout=90) as response:
-        text = json.load(response)["choices"][0]["message"]["content"]
-        if response.status != 200 or not text or not text.strip():
-            raise RuntimeError("Gateway did not return text after restoring stock v7")
-        write_receipt(trial / "restoration.json", {"http": response.status, "text_returned": True})
+    def gateway():
+        with urllib.request.urlopen(request(GATEWAY_URL, "/v1/chat/completions", body), timeout=360) as response:
+            text = json.load(response)["choices"][0]["message"]["content"]
+            if response.status != 200 or not text or not text.strip():
+                raise RuntimeError("Gateway did not return text after restoring stock v7")
+            return response.status
+
+    # The existing gateway launcher restores its own Compose network and service.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        reply = pool.submit(gateway)
+        lowest = available_kib()
+        while not reply.done():
+            lowest = min(lowest, available_kib())
+            if lowest < FLOOR_KIB:
+                stop(STOCK_NAME)
+                raise RuntimeError("Stock restore crossed the 12 GiB memory floor")
+            time.sleep(0.5)
+        status = reply.result()
+    inspect = subprocess.check_output(["docker", "inspect", STOCK_NAME], text=True, timeout=10)
+    cfg = json.loads(inspect)[0]["Config"]
+    files = cfg["Labels"]["com.docker.compose.project.config_files"].split(",")
+    expected = [str(STOCK_PATH / file) for file in ("compose.yaml", "vision-enabled.yml")]
+    if cfg["Image"] != STOCK_IMAGE or files != expected:
+        raise RuntimeError("Gateway started a different stack than stock v7")
+    write_receipt(trial / "restoration.json", {
+        "http": status, "text_returned": True, "image": cfg["Image"],
+        "compose_files": files, "minimum_available_kib": lowest,
+    })
 
 
 def main():
