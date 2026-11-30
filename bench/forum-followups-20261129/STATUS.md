@@ -1,6 +1,6 @@
 # NVIDIA forum follow-ups
 
-**2026-11-29, 11:38 PM Eastern.** The first v1.0.0 tool-eval suite is running. The guard now passes token replay with one document ID shared across 30 slides. The live generation and speed checks are pending.
+**2026-11-29, 11:48 PM Eastern.** v1.0.0 repeat 1 measured full/hard tool-eval scores 85/79 and English/Slovak decode 93.95/64.25 tok/s. The v7 gateway returned text.
 
 [Forum post #39](https://forums.developer.nvidia.com/t/389731/39) · [Trial ledger](ledger.tsv) · [Receipts](receipts/)
 
@@ -48,7 +48,7 @@ Compare the v1.0.0 and v1.2.0 releases at `PROFILE=throughput PARALLEL=8 DRAFT_V
 
 The release images were built from the exact tags and carry separate lab tags. The server uses batch eight. The evaluator uses its default single scenario at a time, with `--hardmode` for the full suite and `--hardmode-only` for the hard score. [v1.0.0 build](receipts/build-forum-v1.0.0.json) · [v1.2.0 build](receipts/build-forum-v1.2.0.json)
 
-The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. The active Spark unit is `forum-throughput-v100-r1`, with raw reports under `~/experiments/forum-followups-20261129/receipts/forum-throughput-v1.0.0-1`. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
+The first v1.0.0 repeat measured 93.95 tok/s in English and 64.25 tok/s across the ten Slovak prompts. These are baseline controls. [Decode receipt](receipts/throughput-v1.0.0-1/decode.json)
 
 ## Server temperature default
 
