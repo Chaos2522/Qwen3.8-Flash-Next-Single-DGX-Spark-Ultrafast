@@ -14,6 +14,7 @@ Last updated: 2026-11-30 3:18 PM ET
   - Code T=0: **165.7 tok/s** (+7.9% vs published 153.6)
   - Prose T=1.0 (sampled): **140.5 tok/s** (+26.6% vs control 111.0; runs 111.7, 140.5, 141.6)
   - Code T=1.0 (sampled): **137.3 to 150.7 tok/s** (+13.7% to +24.8% vs control 120.8; peak 166.0)
+  - Image prose T=1.0 (sampled): **116.6 tok/s** (+29.4% vs published 90.1; runs 116.6, 134.0, 112.0)
   - 4 requests T=0: **451.4 tok/s total** (+52.3% vs published 296.3)
   - 4 requests T=1.0 (sampled): **274.7 tok/s total** (+34.0% vs published 205.0)
   - 100K context (100,460 prompt tokens): **123.0 tok/s** sampled T=1.0 (+21.8% vs published v1.2.0 101.0), **147.6 tok/s** greedy T=0.
