@@ -15,6 +15,8 @@ Most Qwen3.8-Flash-Next recipes reach ~45–50 tok/s on a Spark (vLLM/SGLang/Ten
 and adds **image input** for Flash-Next, which upstream Hibana does not load. OpenAI- and Anthropic-compatible API on
 port 8888, thinking and tool calls included.
 
+> **v1.3.0:** follow-ups from the NVIDIA forum and issues #18 and #19. The image cap is configurable with `VISION_MAX_PIXELS` and now defaults to 4 MP (set `1048576` for the old 1 MP cap). Optional `DEFAULT_TEMPERATURE` and `DEFAULT_TOP_P` apply when a request omits them. The repetition guard no longer cuts long copied lists of links or paths and never stops inside a tool call. An interrupted first kernel build no longer leaves a lock that hangs later starts. See [RELEASE-NOTES-v1.3.0.md](RELEASE-NOTES-v1.3.0.md). Upgrade with `git pull && docker compose up -d --build --wait`.
+>
 > **v1.2.0:** target-guided long-context draft attention and automatic QSA prefill. On one Spark, same day and harness, realistic decode at 100K rose from 89.9 to 101.0 tok/s (four runs each) and at 250K from 74.4 to 100.4 tok/s. Fixed exact 100K copy rose from 149.0 to 179.3 tok/s with byte-identical output. Short context is unchanged within the measured run spread. It also removes invalid programmatic dependent launch instructions from the HyperConnection kernels, fixing an intermittent batch 4 startup freeze, and fixes [#10](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/10): quoting or explaining `</think>` inside the model's reasoning no longer ends the turn with an empty answer. Upgrade with `git pull && docker compose up -d --build --wait`.
 >
 > **v1.1.0:** a distilled draft head, a repetition guard and GB10 kernels, in two modes. The default
