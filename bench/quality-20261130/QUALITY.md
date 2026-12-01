@@ -76,9 +76,19 @@ Date: 2026-11-30 7:29 PM to 7:51 PM ET. Fresh container start per round.
 | **4 requests T1.0** | **223.1** (`211.5, 233.6, 250.1; 201.7, 222.6, 223.6`) | **208.9** (`204.2, 198.5, 207.7; 239.8, 210.2, 245.2`) | -6.3% (-14.2) | Within spread |
 | **4 requests T0** | **273.5** (`270.9, 276.1, 302.1; 264.3, 270.3, 291.4`) | **337.4** (`429.2, 440.7, 336.5; 283.9, 288.9, 338.4`) | **+23.4%** (+63.9) | **Larger than ref spread** (ref spread 37.8; gap +63.9) |
 
+## Test 4: `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0` Mixed c=8 Check
+
+Date: 2026-11-30 8:00 PM to 8:04 PM ET. 3 rounds of 8 concurrent requests (3 prose, 3 code, 1 image, 1 tool call) plus `tools/check.py`.
+
+| Config | `tools/check.py` | c=8 median total | c=8 runs (3 rounds) | Errors / log errors |
+|---|---|---|---|---|
+| **Ref v1.3.0 (`d474b74d-v12`)** | PASS (speed 133.4, image 79.3) | **275.8 tok/s** | `273.6, 275.8, 285.3` | 0 / 0 |
+| **Cand `d474b74d-v20` (`s=0.35`)** | PASS (speed 136.2, image 81.8) | **297.7 tok/s** (+7.9%) | `285.4, 297.7, 309.1` | 0 / 0 |
+
 ## Raw Files
 - `test1_lossless.py`, `test1_ref.json`, `test1_ref_run2.json`, `test1_cand.json`, `test1_cand_055.json`
 - `test2_loops.py`, `test2_ref.json`, `test2_cand_20.json`, `test2_cand_035.json`
 - `test3_tooleval_ref.json`, `test3_tooleval_cand035.json`, `test3_tooleval_cand035_b2b.json`
 - `bench_final_cand035.txt`, `bench_100k_cand035.txt`
 - `ab_ref_1.json`, `ab_cand_1.json`, `ab_ref_2.json`, `ab_cand_2.json`
+- `test4_throughput_c8.py`, `test4_cand_c8.json`, `test4_ref_c8.json`
