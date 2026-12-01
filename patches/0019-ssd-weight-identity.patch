@@ -1,16 +1,5 @@
 --- a/hibana/engine/executor.py
 +++ b/hibana/engine/executor.py
-@@ -338,8 +338,8 @@
- 
-     def _cache_identity(self) -> dict:
-         """What makes stored cache bytes interchangeable between processes: the
--        same target revision, decode weights, geometry, recurrent-state format
--        and prefill numerics."""
-+        same target revision and weight files, decode weights, geometry,
-+        recurrent-state format and prefill numerics."""
-         from hibana.engine.config import current
-         t = self.target
-         tp = get_tp_info()
 @@ -349,6 +349,9 @@
                      **({"tensor_parallel": f"{tp.rank}/{tp.size}"} if tp.size > 1 else {})}  # a rank's records hold its heads
          if self.state_pool.ssm_format.kind != "fp32":  # FP32 records keep their identity
@@ -23,7 +12,7 @@
          arithmetic = getattr(self.model, "arithmetic_identity", None)
 --- a/hibana/target.py
 +++ b/hibana/target.py
-@@ -397,18 +397,20 @@
+@@ -397,17 +397,18 @@
  
  
  def load_model(target: Target, snap: Path, **kwargs):
@@ -65,22 +54,22 @@
  import json
  from pathlib import Path
  
-@@ -11,6 +12,18 @@
+@@ -9,6 +10,18 @@
+ from safetensors import safe_open
+ 
  from hibana.weights import files
- 
- 
++
++
 +def snapshot_identity(snap: Path) -> str:
 +    """The files a model reads from its snapshot (config.json, the index and every shard it names), by size and
-+    modification time: the SSD store keys stored prefixes by it, so two weight sets under one revision (from separate
-+    model caches, say) never restore each other's. Only a stat each; a re-downloaded or copied file costs a cold store."""
++    modification time: the SSD store keys stored prefixes by it, so two weight sets under one revision never restore
++    each others."""
 +    index = json.loads((snap / "model.safetensors.index.json").read_text())
 +    h = hashlib.sha256()
 +    for name in ("config.json", "model.safetensors.index.json", *sorted(set(index["weight_map"].values()))):
-+        st = (snap / name).stat()  # through the model cache's link, its blob
++        st = (snap / name).stat()
 +        h.update(f"{name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
 +    return h.hexdigest()[:16]
-+
-+
+ 
+ 
  class SnapshotWeights:
-     def __init__(self, snap: Path):
-         self.snap = snap
