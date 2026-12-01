@@ -108,6 +108,10 @@ RUN git apply /opt/patches/0019-ssd-weight-identity.patch \
 RUN git apply /opt/patches/0020-hyper-prefill-rows256.patch \
     && grep -q '^ROWS = 256' hibana/kernels/hyper_prefill.py \
     && .venv/bin/python -m compileall -q hibana/kernels/hyper_prefill.py
+# 0021: add bit-exact cuBLASLt FP8 tactics for Flash-Next's 36 GDN projections (8192x2560, 4096x2560, 2560x4096) at 2K prefill chunks.
+RUN git apply /opt/patches/0021-prefill-gdn-fp8-algos.patch \
+    && grep -q '(8192, 2560): 3' hibana/kernels/prefill_gemm.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/prefill_gemm.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
