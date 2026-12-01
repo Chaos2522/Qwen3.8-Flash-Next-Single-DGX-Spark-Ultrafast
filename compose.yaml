@@ -4,7 +4,7 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v13}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v20}
   build:
     context: .
     args:
@@ -107,6 +107,8 @@ services:
       # faster decode on English and code. The model still verifies against the full vocabulary. Set 0 (full
       # vocabulary) for mostly non-English text.
       HIBANA_DRAFT_VOCAB: ${DRAFT_VOCAB:-}
+      # Sampled soft acceptance gate (K:M or off). Empty uses 3:2.0 with TUNING=v1.1.
+      HIBANA_ACCEPT_SOFT_GATE: ${ACCEPT_SOFT_GATE:-}
       # Long-context MTP draft attention guided by the target model's verify-time sparse attention page selection.
       HIBANA_MTP_QSA_GUIDE: ${MTP_QSA_GUIDE:-}
       HIBANA_QSA_GUIDE_LAYER: ${QSA_GUIDE_LAYER:-}

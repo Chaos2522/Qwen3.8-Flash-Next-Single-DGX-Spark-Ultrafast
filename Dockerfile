@@ -68,6 +68,29 @@ RUN git apply /opt/patches/0010-request-logging.patch \
     && grep -q 'HIBANA_LOG_REQUESTS' hibana/api/server.py \
     && .venv/bin/python /opt/patches/test_0010_request_logging.py \
     && .venv/bin/python -m compileall -q hibana
+# 0011: gate sampled soft acceptance by top K within M nats (upstream fa32d14c).
+RUN git apply /opt/patches/0011-accept-soft-gate.patch \
+    && grep -q 'HIBANA_ACCEPT_SOFT_GATE' hibana/engine/config.py \
+    && grep -q 'parse_soft_gate' hibana/api/validation.py \
+    && .venv/bin/python -m compileall -q hibana
+# 0012: overlap shared MLP on a side CUDA stream concurrently with routed MoE inside CUDA graphs.
+RUN git apply /opt/patches/0012-moe-shared-overlap.patch \
+    && grep -q 'HIBANA_MOE_OVERLAP' hibana/model/flashnext/moe.py \
+    && .venv/bin/python -m compileall -q hibana/model/flashnext/moe.py
+# 0013: spell out the QSA scorer FP32 FMA order (upstream 75fba22b, faster on Triton 3.7 and 3.8).
+RUN git apply /opt/patches/0013-qsa-scorer-fma.patch \
+    && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py
+# 0014: overlap QKV projection on a side CUDA stream concurrently with QSA indexer replay inside CUDA graphs.
+RUN git apply /opt/patches/0014-qsa-qkv-overlap.patch \
+    && grep -q 'HIBANA_QSA_QKV_OVERLAP' hibana/model/flashnext/attention.py \
+    && .venv/bin/python -m compileall -q hibana/model/flashnext/attention.py
+# 0015: draw a rounding rejection's correction from the target (upstream 432311a3, sampled verification quality fix).
+RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
+    && .venv/bin/python -m compileall -q hibana/engine/rejection.py hibana/kernels/sampled_verify.py
+# 0016: overlap GDN in_z and in_ba projections on a side CUDA stream concurrently with verify_convolve inside CUDA graphs.
+RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
+    && grep -q 'HIBANA_GDN_CONV_OVERLAP' hibana/model/flashnext/gdn.py \
+    && .venv/bin/python -m compileall -q hibana/model/flashnext/gdn.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
