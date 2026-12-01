@@ -16,6 +16,23 @@ Branch: `goal/v15-speed-20261130`
 - At 48K context the adaptive depth policy's draft-step cost is the largest measured trade left: 0.100 instead of 0.045 gave code +8.5% to +11.4% and sampled prose -7.2%, in both launch orders. It is documented as an opt-in and the default is unchanged.
 - Short-context single-stream decode is at the memory bandwidth wall. The routed expert kernels read their weights at about 92% of the measured 222 to 240 GB/s, and the trunk 3-bit kernels were measured earlier at 230 to 248 GB/s, so the remaining headroom there is small. Every kernel-level candidate since Patch 0027 moved less than 1% of round time and did not reproduce live. Next: keep probing long-context attention and engine settings, and record any further keeps.
 
+## Current best on the built image (`d474b74d-v34`, medians of 2 seeds x 2 repeats)
+
+| Cell | v1.4.0 reference | Now | Change |
+|---|---:|---:|---:|
+| Short prose greedy | 144.1 | 148.1 tok/s | +2.8% |
+| Short prose sampled | 109.0 | 111.6 tok/s | +2.4% |
+| Short code greedy | 164.2 | 159.7 tok/s | -2.7% |
+| Short code sampled | 123.4 | 148.5 tok/s | +20.3% |
+| 48K prose greedy | 100.96 | 103.13 tok/s | +2.1% |
+| 48K prose sampled | 85.15 | 86.95 tok/s | +2.1% |
+| 48K code greedy | 147.44 | 149.19 tok/s | +1.2% |
+| 48K code sampled | 144.47 | 147.17 tok/s | +1.9% |
+
+Short cells are 512-token requests on a short prompt; the 48K cells use a 48,196-token prompt. Code cells vary with the text a
+sampled run produces, so treat the sampled code row as an indication. The 48K rows are the same-session controls of T77 (v29) and
+T141 (v34), so they measure the accumulated Patch 0024, 0026 and 0027 gains directly.
+
 ## Reference (v1.4.0 interleaved A/B)
 - Prose T=0: **144.1 tok/s**
 - Code T=0: **164.2 tok/s**
