@@ -35,14 +35,31 @@ Sent without `temperature` (default 1.0), `enable_thinking=True`, `reasoning_eff
 
 ## Test 3: Tool-Calling Sanity (`tool-eval-bench` v3.1, hardmode included, thinking off, seed 42)
 
-Run on Test 2 winner: **Candidate `d474b74d-v20` with `HIBANA_ACCEPT_SOFT=0.35`, gate `3:2.0`, `HIBANA_SPEC_STEP_COST=0.045`**.
+Back-to-back same-session comparison:
 
-- **Final score:** **86** (`178 / 208` points, 4-star Good; deployability 88, responsiveness 91, median turn 664.0 ms)
-- **Standard categories (A to O, 69 scenarios):** `123 / 138` (89.1%)
-- **Hard Mode (category P, 35 scenarios):** `55 / 70` (79%; 26 pass, 3 partial, 6 fail)
-- **Comparison to published v1.1.0 fast profile:** Published v1.1.0 scored 89 overall and 59/70 hard mode (candidate is 3 points lower overall and 4 points lower on hard mode).
+| Config | Final score | Total points | Standard (A to O) | Hard Mode (P) | Deployability | Responsiveness | Median turn |
+|---|---|---|---|---|---|---|---|
+| **Ref v1.3.0 (`d474b74d-v12`, `s=0.35`, `step_cost=0.055`)** | **86** | 178 / 208 | 123 / 138 (89.1%) | 55 / 70 (79%) | 87 | 90 | 710.8 ms |
+| **Cand `d474b74d-v20` (`s=0.35`, gate `3:2.0`, `step_cost=0.045`)** | **86** | **179 / 208** | 124 / 138 (89.9%) | 55 / 70 (79%) | 88 | 91 | **651.8 ms** (-8.3%) |
+
+**Verdict:** Candidate tool-eval is completely within noise of the reference (identical 86 final score, +1 raw point, identical 55/70 hard mode, and 8.3% faster median turn latency).
+
+## Final Speed Numbers (`bench/bench.py` + 100K sampled on final `d474b74d-v20`, `s=0.35`, gate `3:2.0`, `step_cost=0.045`)
+
+| Workload | Final candidate (`s=0.35`) | Published v1.1.0 (`README.md`) | Notes |
+|---|---|---|---|
+| Prose T=0 | **117.0 tok/s** (runs 131.7, 112.8, 117.0) | 132.4 tok/s (v1.2.0: 123.0) | `bench.py` |
+| Code T=0 | **144.7 tok/s** (runs 157.8, 141.5, 144.7) | 153.6 tok/s | `bench.py` |
+| Image prose T=0 | **109.0 tok/s** (runs 107.7, 109.0, 121.0) | 114.0 tok/s | `bench.py` |
+| Prose T=1.0 (sampled) | **92.6 tok/s** (runs 118.3, 86.6, 92.6, 121.9, 90.8) | 110.7 tok/s | `bench.py` |
+| Code T=1.0 (sampled) | **129.9 tok/s** (runs 117.6, 138.0, 129.9, 106.6, 133.4) | 122.7 tok/s | `bench.py` (+5.9%) |
+| Image prose T=1.0 (sampled) | **92.2 tok/s** (runs 92.2, 95.8, 100.1, 86.4, 89.1) | 90.1 tok/s | `bench.py` (+2.3%) |
+| 4 requests T=0 | **287.1 tok/s** (runs 282.0, 320.6, 287.1) | 296.3 tok/s | `bench.py` |
+| 4 requests T=1.0 (sampled) | **209.7 tok/s** (runs 209.7, 225.5, 196.2) | 205.0 tok/s | `bench.py` (+2.3%) |
+| 100K context T=1.0 (sampled) | **93.0 tok/s** (prompt 100,460; TTFT 17.62 s) | 101.0 tok/s (v1.2.0) | 1 run |
 
 ## Raw Files
 - `test1_lossless.py`, `test1_ref.json`, `test1_ref_run2.json`, `test1_cand.json`, `test1_cand_055.json`
 - `test2_loops.py`, `test2_ref.json`, `test2_cand_20.json`, `test2_cand_035.json`
-- `test3_tooleval_cand035.json`
+- `test3_tooleval_ref.json`, `test3_tooleval_cand035.json`, `test3_tooleval_cand035_b2b.json`
+- `bench_final_cand035.txt`, `bench_100k_cand035.txt`
