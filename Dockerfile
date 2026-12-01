@@ -121,6 +121,11 @@ RUN git apply /opt/patches/0023-w3-moe-wide-rows256.patch \
     && grep -q '^WIDE_ROWS = 256' hibana/kernels/w3_moe.py \
     && .venv/bin/python -m compileall -q hibana/kernels/w3_moe.py
 
+# 0024: reuse the fused QSA page selector in single-request verify graphs.
+RUN git apply /opt/patches/0024-qsa-graph-page-selection.patch \
+    && grep -q 'fused_topk=fused_topk' hibana/model/flashnext/indexer.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py hibana/model/flashnext/indexer.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \

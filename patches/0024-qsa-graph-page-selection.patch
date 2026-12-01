@@ -1,0 +1,46 @@
+diff --git a/hibana/kernels/qsa/selection.py b/hibana/kernels/qsa/selection.py
+index 0f7082c..ee897d8 100644
+--- a/hibana/kernels/qsa/selection.py
++++ b/hibana/kernels/qsa/selection.py
+@@ -122,7 +122,8 @@ def _assemble_kernel(Values, Idx, Pos, Base, Table, Pages, Counts, stride_v, str
+ 
+ 
+ def select_pages(q: torch.Tensor, aux: torch.Tensor, table: torch.Tensor, base: torch.Tensor, positions: torch.Tensor,
+-                 ratio: int, budget: int, gcap: int, scale: float, chunk: int | None = None) -> tuple[torch.Tensor, torch.Tensor]:
++                 ratio: int, budget: int, gcap: int, scale: float, chunk: int | None = None, *,
++                 fused_topk: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
+     """(pages [R, budget + ratio - 1] int32, valid first then -1; counts [R] int32). No host syncs:
+     every shape depends on R and the static `gcap` (groups the widest row may see). The top-k in torch, the rest in one
+ kernel (`_assemble_kernel`). `chunk`: rows scored and ranked per
+@@ -132,6 +133,15 @@ kernel (`_assemble_kernel`). `chunk`: rows scored and ranked per
+     width = budget + ratio - 1
+     top = min(budget // ratio, gcap)
+     positions = positions.long()
++    if (fused_topk and chunk is None and 2 <= rows <= 9 and (ratio, budget) == (4, 2048)
++            and gcap in (65536, 65537, 65538) and table.dtype == torch.int32 and table.is_contiguous()
++            and q.is_cuda and torch.cuda.get_device_capability(device) == (12, 1)):
++        from .score_exact import load_exact_scorer
++        scores = score_groups(q, aux, table, base, positions, ratio, gcap, scale)
++        pages = torch.empty((rows, width), dtype=torch.int32, device=device)
++        counts = torch.empty(rows, dtype=torch.int32, device=device)
++        load_exact_scorer().topk_pages_long(scores, table, base.long().contiguous(), positions.contiguous(), pages, counts)
++        return pages, counts
+     if top:
+         step = rows if chunk is None else chunk
+         if step >= rows:
+diff --git a/hibana/model/flashnext/indexer.py b/hibana/model/flashnext/indexer.py
+index 2aaa0eb..656d4ac 100644
+--- a/hibana/model/flashnext/indexer.py
++++ b/hibana/model/flashnext/indexer.py
+@@ -152,7 +152,10 @@ class FlashNextIndexer:
+             return None
+         from hibana.kernels.qsa.selection import select_pages
+         q, base = prepped
+-        return select_pages(q, aux, side.qsa_table, base, ctx.positions, self.ratio, self.budget, side.qsa_gcap, self.dim ** -0.5)
++        # The existing prefill selector can also run in the single-request verify graph.
++        fused_topk = ctx.mode == "verify" and side.qsa_indptr.numel() == 2
++        return select_pages(q, aux, side.qsa_table, base, ctx.positions, self.ratio, self.budget, side.qsa_gcap,
++                            self.dim ** -0.5, fused_topk=fused_topk)
+ 
+     def maintain(self, x: torch.Tensor, ctx, token_pages: torch.Tensor) -> torch.Tensor:
+         """Graph-safe key maintenance: store every row's raw key and compress every
