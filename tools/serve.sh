@@ -74,8 +74,9 @@ elif [[ $profile == exact && $tuning == v1.1* ]]; then
     [[ -s $head_dir/$f ]] || { echo "TUNING=$tuning needs $head_dir/$f (the download service fetches it)" >&2; exit 2; }
   done
   # Draft-only and lossless acceleration for PROFILE=exact: keeps NVFP4 experts, BF16 KV/SSM, and exact acceptance.
+  SPEC=${SPEC:-8}
   v11_exact=(
-    HIBANA_VISION_SPEC=1
+    HIBANA_SPEC_ADAPTIVE=1 HIBANA_SPEC_STEP_COST=0.025 HIBANA_VISION_SPEC=1
     HIBANA_MTP_QSA_GUIDE=1 HIBANA_QSA_GUIDE_LAYER=43
     HIBANA_MTP_QSA_GUIDE_LOCAL=14336 HIBANA_MTP_QSA_GUIDE_WIDTH=2048 HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT=65536
     HIBANA_MTP_WEIGHTS=$head_dir/mtp-t35-overlap-body.pt HIBANA_MTP_W3_EXPERTS=1
