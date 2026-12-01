@@ -141,6 +141,11 @@ RUN git apply /opt/patches/0027-qsa-visible-prefix.patch \
     && grep -q 'topk_pages_visible' hibana/kernels/qsa/csrc/score_exact.cu \
     && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py
 
+# 0028: do not read stale partial outputs from empty sparse attention splits.
+RUN git apply /opt/patches/0028-qsa-empty-split-merge.patch \
+    && grep -q 'mask=lse !=' hibana/kernels/qsa/attention.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/qsa/attention.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \
