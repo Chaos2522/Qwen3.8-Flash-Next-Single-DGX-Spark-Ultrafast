@@ -95,6 +95,10 @@ RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
 RUN git apply /opt/patches/0017-hyper-mix-prepack.patch \
     && grep -q 'hyper_mix_tc_prepack' hibana/kernels/hyper_mix_cuda.py \
     && .venv/bin/python -m compileall -q hibana/kernels/hyper_mix_cuda.py
+# 0018: report max_model_len in /v1/models (upstream 21bac242).
+RUN git apply /opt/patches/0018-api-max-model-len.patch \
+    && grep -q 'max_model_len' hibana/api/server.py \
+    && .venv/bin/python -m compileall -q hibana/api/server.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
