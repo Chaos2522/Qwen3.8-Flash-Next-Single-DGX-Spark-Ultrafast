@@ -4,6 +4,12 @@ Started: 2026-11-30 8:28 PM ET
 Base: `v1.4.0` (`origin/main` `02d303e`, image `hibana-flashnext-vision:d474b74d-v20`)
 Branch: `goal/v15-speed-20261130`
 
+## Current Status (2026-12-01)
+
+- Kept `d474b74d-v29`: greedy prose/code measured 146.2/164.8 tok/s in the earlier paired test of Patch 0017 (144.6/163.1 on v1.4.0). Later control runs reached 148.2/167.2 tok/s.
+- The kept prefill changes cut the 561-token time to first token from 318.1 to 274.0 ms and the 30.6K uncached prefill from 9.520 to about 8.2 s. The best recorded mixed eight-request median remains 305.4 tok/s.
+- T72 and T73 did not add a keep. Next: check whether short-context CUDA graphs can skip the unused QSA query projection without changing the index keys.
+
 ## Reference (v1.4.0 interleaved A/B)
 - Prose T=0: **144.1 tok/s**
 - Code T=0: **164.2 tok/s**
@@ -87,3 +93,5 @@ Branch: `goal/v15-speed-20261130`
 | 2026-12-01 9:14 AM | T69: `SOLO_PREFILL_CHUNK = 16384` vs `8192` (30,653-tok diverse uncached prefill A/B on `d474b74d-v29`) | `8192`: median **8.235 s** (`3,722 tok/s`, `8.226-8.242`, min MemAvail 13 GiB); `16384`: 8.513 s (`3,601 tok/s`, -3.4%, min MemAvail 12 GiB). | **SKIP** | `8192` is faster (hits Patch 0021 8K FP8 tactics with smaller activation footprint) and keeps +1 GiB more memory free. |
 | 2026-12-01 9:31 AM | T70: `test2_loops.py` long-thinking stress suite on final `d474b74d-v29` (`MemAvail = 15 GiB`) | 10/10 `finish=stop`, 0 empty answers, 0 content degeneration. `chain_b` (60-step math): **5/5 correct (`863`) at `234.7-237.6 tok/s`**. `list_a` (300-city): 4/5 full 300/300 at `174.0-198.4 tok/s` (1 run 98/300 after reasoning repetition). | **VERIFIED** | Matches v1.4.0 loop-safety and accuracy on long thinking runs at 174-238 tok/s. |
 | 2026-12-01 9:48 AM | T71: `HIBANA_DRAFT_HEAD=w3` (`rescore=8`) vs `w2` (`rescore=16`, control), 2-round interleaved `quick_speed.py` | Combined medians (`MemAvail = 15 GiB`): `w2` prose/code T0 **147.4 / 166.4**, T1 107.0 / 117.3; `w3` T0 125.5 / 162.4 (-15% / -2.4%), T1 114.8 / 112.7. | **SKIP** | `w2` (`rescore=16`) is clearly faster than `w3` (`rescore=8`) on T0 prose and code. |
+| 2026-12-01, before T73 | T72: Sweep wide W3 configs for seven Flash-Next trunk shapes at 36, 48, and 64 rows | Summing isolated timings across layers projects 0.529, 0.586, and 2.201 ms less kernel time per verify at those sizes, respectively. The fastest 64-row `in_z` tactic differed from narrow by up to 0.25 on the synthetic input. | **SCREEN ONLY** | Not an end-to-end decode measurement. Single-stream verify never reaches these row counts at depth 8. Script: `/home/plogan/experiments/v15-speed/t72_w3_wide_sweep.py` on the Spark. |
+| 2026-12-01 5:38 AM | T73: Wide W3 dispatch at 33 to 64 rows, mixed eight-request speed check (`v29`, `PROFILE=throughput`, `PARALLEL=8`, full draft vocab) | Control 265.9 / 291.1 / 302.4 tok/s; wide 279.8 / 299.0 / 310.3 (+2.7% median). Both completed 24/24 requests. Minimum `MemAvailable`: 14.271 / 14.026 GiB. | **SKIP** | One startup per arm, non-identical token counts, and no consistent advantage beyond run variation established. At eight requests and full depth 8, verify has 72 rows and falls outside this change; the mixed workload can hit smaller buckets as requests finish. Raw JSON and memory samples: `/home/plogan/experiments/v15-speed/t73.bLsHnigd/` on the Spark. |
