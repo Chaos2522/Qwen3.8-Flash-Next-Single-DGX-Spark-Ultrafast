@@ -50,29 +50,55 @@ port 8888, thinking and tool calls included.
 <details>
 <summary><b>Exact numbers</b></summary>
 
-| tok/s, one DGX Spark | Typical recipe (TensorFold, NVFP4 + MTP) | Hibana `exact` | **This recipe** (v1.1.0, Hibana `fast` + images) |
+| tok/s, one DGX Spark | Typical recipe (TensorFold, NVFP4 + MTP) | Hibana `exact` | **This recipe** (v1.4.0, Hibana `fast` + images) |
 |---|---:|---:|---:|
-| English prose, 1 request | 46.6 | 45.2 | **132.4** |
-| Code, 1 request | 58.3 | 50.7 | **153.6** |
-| Prose about an image, 1 request | no images | no images | **114.0** |
-| 4 requests at once, total | 97.3 | 96.6 | **296.3** |
-| Prose, sampled (temperature 1.0), 1 request | | | 110.7 |
-| Code, sampled (temperature 1.0), 1 request | | | 122.7 |
-| Prose about an image, sampled, 1 request | | | 90.1 |
-| 4 requests, sampled, total | | | 205.0 |
+| English prose, 1 request | 46.6 | 45.2 | **144.1** |
+| Code, 1 request | 58.3 | 50.7 | **164.2** |
+| Prose about an image, 1 request | no images | no images | **118.4** |
+| 4 requests at once, total | 97.3 | 96.6 | **337.4** |
+| Prose, sampled (temperature 1.0), 1 request | | | 109.0 |
+| Code, sampled (temperature 1.0), 1 request | | | 123.4 |
+| Prose about an image, sampled, 1 request | | | 93.7 |
+| 4 requests, sampled, total | | | 208.9 |
 
 </details>
 
 Decode speed, timed from the first output token, thinking on (the default). Temperature 0 unless marked, 512 output
-tokens (1,024 for sampled rows), median of 3 runs (5 for single sampled rows). This recipe's column was measured
-2026-11-24 on its default settings (`PROFILE=fast`, `TUNING=v1.1`, `VISION=1`). The TensorFold and `exact` columns are
+tokens (1,024 for sampled rows). This recipe's column was measured 2026-11-30 on its default settings
+(`PROFILE=fast`, `TUNING=v1.1`, `VISION=1`): medians of 6 runs (10 for single sampled rows) across two fresh starts,
+interleaved with v1.3.0 in the same session ([bench/quality-20261130](bench/quality-20261130/QUALITY.md)). The TensorFold and `exact` columns are
 dedene's measurements from 2026-11-16
 ([MiaAI-Lab TensorFold recipe](https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold) on NVIDIA's
 FP4-Local checkpoint), same prompt types and method. dedene measured Hibana's stock `fast` at 102.0 on prose and 123.2
-on code; the rest of the gain comes from this repo's v1.1.0 draft head and kernels.
+on code; the rest of the gain comes from this repo's draft head, kernels and v1.4.0 overlap patches.
 
 Sampled requests are slower because fewer drafted tokens survive verification at temperature 1.0. Prefill is
 about 3,400 tok/s at 2K tokens in v1.1.0, slower than v1.0.0 (see [limits](#quality-and-limits)).
+
+### v1.3.0 vs v1.4.0
+
+Same Spark, same session (2026-11-30), v1.3.0 and v1.4.0 alternated with a fresh start before each round.
+`bench/bench.py` medians in tok/s across two rounds. Full results, method and raw files:
+[bench/quality-20261130](bench/quality-20261130/QUALITY.md).
+
+| | v1.3.0 | **v1.4.0** (default, `TUNING=v1.1`) |
+|---|---:|---:|
+| Prose, temperature 0 | 121.5 | **144.1** |
+| Code, temperature 0 | 163.9 | **164.2** |
+| Prose about an image, temperature 0 | 114.6 | **118.4** |
+| 4 requests, temperature 0, total | 273.5 | **337.4** |
+| Prose, temperature 1.0 | **110.1** | 109.0 |
+| Code, temperature 1.0 | **125.6** | 123.4 |
+| Prose about an image, temperature 1.0 | 92.7 | **93.7** |
+| 4 requests, temperature 1.0, total | **223.1** | 208.9 |
+| 8 mixed requests, `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, total | 275.8 | **297.7** |
+| tool-eval-bench (hard mode on) / hard mode | 86 / 55 of 70 | 86 / 55 of 70 |
+| 60-step chained calculation, correct of 5 | 5 | 5 |
+| 300-item list, runs that looped (of 5) | 1, reasoning only | 2, reasoning only |
+
+Prose and 4 requests at temperature 0 gained more than the run-to-run spread. The other rows are within spread. The
+4-request temperature 0 runs were noisy (283.9 to 440.7). In the v1.3.0 column, the published v1.1.0 numbers (132.4
+prose, 296.3 for 4 requests) did not reproduce in this session, so compare within the table.
 
 ### v1.0.0 vs v1.1.0
 
@@ -118,7 +144,9 @@ fewer bytes from the Spark's 273 GB/s memory. The checkpoint's MTP head drafts s
 verifies them in one pass. v1.1.0 replaces that head with one distilled to match the model's own choices more often
 (so more drafts survive verification), keeps the head's 512 experts in 3-bit form, and adds GB10 kernels for the
 HyperConnection mix, split-K sparse attention and the 3-bit matrix multiply. The default then accepts slightly more
-drafts than exact verification would (see above).
+drafts than exact verification would (see above). v1.4.0 runs independent work side by side inside the captured CUDA
+graphs (the shared expert next to the routed experts, the attention projection next to the sparse indexer, two GDN
+projections next to the convolution) and lowers the draft step cost, so the model drafts a little deeper per round.
 
 ## Quickstart
 
@@ -182,6 +210,8 @@ Anthropic-style `image` blocks with a base64 source work too.
 | Repetition guard and late `</think>` ramp | no | **yes** (`patches/0004`) |
 | GB10 kernels: HyperConnection mix, split-K sparse attention, 3-bit GEMM | no | **yes** (`patches/0004`) |
 | Tool-argument fix (`patches/0001`) | yes | yes (dedene's) |
+| Side-stream overlap inside CUDA graphs (MoE, attention, GDN) | no | **yes** (`patches/0012`, `0014`, `0016`) |
+| Gated sampled acceptance, rounding-rejection fix, faster sparse scorer (from upstream Hibana) | no | **yes** (`patches/0011`, `0015`, `0013`) |
 
 - `patches/0002-flashnext-vision.patch`: loads the checkpoint's Qwen vision tower and projector, expands image
   placeholders, and gives image tokens their multimodal (M-RoPE) positions in attention and the sparse indexer.
@@ -223,8 +253,20 @@ Anthropic-style `image` blocks with a base64 source work too.
   wall time with the engine's token counts, TTFT, prefill time, decode speed, image count and speculative acceptance.
   `/health`, `/ready` and `/metrics` are skipped; `HIBANA_LOG_REQUESTS=0` disables it and `HIBANA_LOG_IGNORE` skips
   more paths. A build-time test (`patches/test_0010_request_logging.py`) covers both settings and error paths.
+- `patches/0011-accept-soft-gate.patch` (v1.4.0, upstream Hibana `fa32d14c`): sampled near-miss acceptance applies
+  only to drafts in the model's top K within M nats (`HIBANA_ACCEPT_SOFT_GATE`, 3:2.0 with `TUNING=v1.1`).
+- `patches/0012-moe-shared-overlap.patch` (v1.4.0): runs the shared expert on a side CUDA stream next to routing and
+  the routed experts inside the captured graphs. Bit-identical output.
+- `patches/0013-qsa-scorer-fma.patch` (v1.4.0, upstream Hibana `75fba22b`): explicit FP32 multiply-add order in the
+  sparse attention page scorer, faster and bit-identical.
+- `patches/0014-qsa-qkv-overlap.patch` (v1.4.0): runs the attention QKV projection on a side stream next to the
+  sparse indexer. Bit-identical output.
+- `patches/0015-rounding-rejection-fix.patch` (v1.4.0, upstream Hibana `432311a3`): when rounding rejects a draft
+  that both the model and the drafter were certain of, the correction comes from the model's distribution.
+- `patches/0016-gdn-conv-overlap.patch` (v1.4.0): runs the GDN `in_z` and `in_ba` projections on a side stream next to
+  the verify convolution, with a per-stream split-K workspace for the 3-bit matrix multiply. Bit-identical output.
 
-All ten patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
+All sixteen patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
 
 ## Settings
 
@@ -233,7 +275,7 @@ Put overrides in `.env` (see `.env.example`).
 | Variable | Default | Meaning |
 |---|---|---|
 | `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs. `throughput`: `fast` tuned for many requests |
-| `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35). `v1.1-exact` is the same with exact acceptance. `stock` serves Hibana's own `fast`, as in v1.0.0 |
+| `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35 gated at 3:2.0). `v1.1-exact` is the same with exact acceptance. `stock` serves Hibana's own `fast`, as in v1.0.0 |
 | `VISION` | `1` | `1` loads the vision tower (0.84 GiB) and accepts images; `0` serves text only |
 | `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
 | `DEFAULT_TEMPERATURE` | unset | Optional default for omitted temperature. Use a finite value of 0 or higher. Explicit request values win, including 0 |
@@ -242,6 +284,7 @@ Put overrides in `.env` (see `.env.example`).
 | `HIBANA_TG_LONG_VIS_K` / `HIBANA_TG_LONG_VIS_HARD_K` / `HIBANA_TG_LONG_VIS_NOV_MAX` | `8` / `12` / `0.30` | Visible-text repetition counts and novelty threshold. Compose also forwards the other `HIBANA_TG_*` settings listed in `compose.yaml` |
 | `HIBANA_TG_LONG_VIS_N` | `64` | Visible-text long pattern width in tokens. Longer patterns help distinguish links that share a URL prefix |
 | `HIBANA_TG_SHORT_VIS_K` / `HIBANA_TG_SHORT_VIS_WIN` | `7` / `256` | Repeated short pattern count and token window for the visible-text novelty check |
+| `ACCEPT_SOFT_GATE` | `3:2.0` (`v1.1`), `off` (`v1.1-exact`) | Sampled near-miss acceptance applies only to drafts in the model's top K within M nats of its best token (`K:M`); other drafts get the exact test. `off` removes the gate |
 | `DRAFT_VOCAB` | 98,304 (`v1.1*`), 131,072 (`stock`) | The drafter picks from the most common tokens (+3–10% on English and code in our tests); verification still uses the full vocabulary. Set `0` for mostly non-English text |
 | `DRAFT_HEAD_REPO` | `prestonlogan/Qwen3.8-Flash-Next-MTP-Draft-Head` | Hugging Face repo the download service fetches the distilled draft head from (SHA-256 checked) |
 | `MTP_QSA_GUIDE` | `1` (`v1.1*`) | Target-guided long-context draft attention. Set `0` to disable it |
@@ -262,7 +305,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v13` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v20` | Engine image tag |
 
 ## Quality and limits
 
@@ -271,6 +314,12 @@ Put overrides in `.env` (see `.env.example`).
   <img alt="Quality panels. v1.4.0 against v1.3.0, same session: tool-eval-bench 86 and 86; hard mode 55 and 55 of 70; 60-step chained calculation 5 of 5 for v1.3.0, v1.4.0 and the rejected accept_soft 2.0 candidate; 300-item list runs that looped 1, 2 and 4 of 5 (only the rejected candidate looped in the visible answer). v1.1.0 against v1.0.0: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
 </picture>
 
+- **v1.4.0 against v1.3.0 in the same session** (details in [bench/quality-20261130](bench/quality-20261130/QUALITY.md)):
+  tool-eval-bench 86 for both (179 against 178 of 208 points, hard mode 55 of 70 each). A 60-step chained
+  calculation was right in 5 of 5 runs for both. Asked for a 300-item list, v1.4.0's reasoning looped in 2 of 5 runs
+  against 1 of 5, with no loop in the visible answer for either. With `TUNING=v1.1-exact` and the v1.3.0 step cost, the
+  overlap patches gave byte-identical output on all 5 test prompts; the new 0.045 step cost changes how deep each
+  round drafts, so default-mode outputs differ from v1.3.0 at the token level.
 - **v1.1.0 against v1.0.0 on the same day** (details in [bench/ab-20261124](bench/ab-20261124/README.md)):
   tool-eval-bench 89 for the default and 93 for `v1.1-exact` against 89 (hard mode 59 and 65 against 62 of 70). The
   default had safety warnings on TC-51, TC-74 and TC-98 (v1.0.0: TC-51, TC-85; exact: TC-51). GSM8K, MBPP, tool calls
@@ -302,8 +351,9 @@ Put overrides in `.env` (see `.env.example`).
   was interrupted, the next start checks the old lock with a Linux file lease before removing it. An open lock
   from another build is preserved. The compiled files in the kernel cache stay in place.
 - **Don't raise `HIBANA_ACCEPT_SOFT` above the default.** At 1.0–3.0 decoding is 20–60% faster, but in our tests long
-  thinking fell into repetition loops and ended with no answer in 1 of 5 to 1 of 3 runs of an agent task. v1.1.0 uses
-  0.35; Hibana's own `fast` and v1.0.0 use 0.5.
+  thinking fell into repetition loops and ended with no answer in 1 of 5 to 1 of 3 runs of an agent task. v1.4.0 again
+  tried 2.0 with the 3:2.0 gate: sampled prose rose to about 140 tok/s, but the 300-item list looped in 4 of 5 runs,
+  2 of them in the visible answer. The default stays 0.35; Hibana's own `fast` and v1.0.0 use 0.5.
 - **Images:** inline base64 only, up to 32 MiB encoded and 100 per request, each resized to at most
   `VISION_MAX_PIXELS`. The image cache distinguishes inputs processed under different pixel limits.
   On 40 CORD receipts, 4 MP read 64/76 labeled fields versus 63/76 at 1 MP. On ten 200 DPI A4 pages, it read
