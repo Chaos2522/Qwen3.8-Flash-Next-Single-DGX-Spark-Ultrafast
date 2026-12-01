@@ -91,6 +91,10 @@ RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
 RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
     && grep -q 'HIBANA_GDN_CONV_OVERLAP' hibana/model/flashnext/gdn.py \
     && .venv/bin/python -m compileall -q hibana/model/flashnext/gdn.py
+# 0017: pre-packed zero-shuffle coalesced uint4 Tensor-Core HyperConnection.mix (kSplitK=8, 4x N-tiling on up; bit-exact).
+RUN git apply /opt/patches/0017-hyper-mix-prepack.patch \
+    && grep -q 'hyper_mix_tc_prepack' hibana/kernels/hyper_mix_cuda.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/hyper_mix_cuda.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
