@@ -68,6 +68,24 @@ if [[ ($profile == fast || $profile == throughput) && $tuning == v1.1* ]]; then
     name=${kv%%=*}
     [[ -n ${!name:-} ]] || export "$kv"
   done
+elif [[ $profile == exact && $tuning == v1.1* ]]; then
+  head_dir=${HIBANA_RESULTS:-/data}/w3-checkpoints
+  for f in mtp-t35-overlap-body.pt mtp-t35-overlap-w3exp.pt; do
+    [[ -s $head_dir/$f ]] || { echo "TUNING=$tuning needs $head_dir/$f (the download service fetches it)" >&2; exit 2; }
+  done
+  # Draft-only and lossless acceleration for PROFILE=exact: keeps NVFP4 experts, BF16 KV/SSM, and exact acceptance.
+  v11_exact=(
+    HIBANA_VISION_SPEC=1
+    HIBANA_MTP_QSA_GUIDE=1 HIBANA_QSA_GUIDE_LAYER=43
+    HIBANA_MTP_QSA_GUIDE_LOCAL=14336 HIBANA_MTP_QSA_GUIDE_WIDTH=2048 HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT=65536
+    HIBANA_MTP_WEIGHTS=$head_dir/mtp-t35-overlap-body.pt HIBANA_MTP_W3_EXPERTS=1
+    HIBANA_MTP_W3_EXPERTS_PATH=$head_dir/mtp-t35-overlap-w3exp.pt
+    HIBANA_HYPER_MIX_CUDA=16 HIBANA_WARMUP_PREFILL_TOKENS=4096 HIBANA_QSA_PREFILL_BACKEND=auto
+  )
+  for kv in "${v11_exact[@]}"; do
+    name=${kv%%=*}
+    [[ -n ${!name:-} ]] || export "$kv"
+  done
 fi
 # Draft vocabulary shortlist: 98,304 rows for the distilled head (v1.1), 131,072 for the stock head (v1.0.0).
 if [[ -z ${HIBANA_DRAFT_VOCAB:-} ]]; then
