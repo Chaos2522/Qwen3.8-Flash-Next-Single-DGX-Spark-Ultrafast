@@ -30,7 +30,7 @@ for name in "${!HIBANA_TG_@}" HIBANA_THINK_GUARD; do
   [[ -n ${!name:-} ]] || unset "$name"
 done
 
-# TUNING=v1.1 (default, PROFILE=fast only): the distilled MTP draft head, the repetition guard with its late </think>
+# TUNING=v1.1 (default, PROFILE=fast and PROFILE=throughput): the distilled MTP draft head, the repetition guard with its late </think>
 # ramp, and the GB10 kernel and routing settings from patch 0004, with lightly relaxed speculative acceptance (Hibana's
 # top-3 rule at temperature 0, accept_soft 0.35 when sampling; v1.0.0 used 0.5). TUNING=v1.1-exact is the same stack
 # with exact acceptance: output follows the served model exactly, slower at temperature 0. TUNING=stock serves
@@ -42,7 +42,7 @@ case $tuning in
   stock) ;;
   *) echo "TUNING must be v1.1, v1.1-exact or stock (got $tuning)" >&2; exit 2 ;;
 esac
-if [[ $profile == fast && $tuning == v1.1* ]]; then
+if [[ ($profile == fast || $profile == throughput) && $tuning == v1.1* ]]; then
   head_dir=${HIBANA_RESULTS:-/data}/w3-checkpoints
   for f in mtp-t35-overlap-body.pt mtp-t35-overlap-w3exp.pt; do
     [[ -s $head_dir/$f ]] || { echo "TUNING=$tuning needs $head_dir/$f (the download service fetches it)" >&2; exit 2; }
