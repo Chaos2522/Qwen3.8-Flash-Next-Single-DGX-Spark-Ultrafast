@@ -1,0 +1,109 @@
+--- a/hibana/kernels/qsa/selection.py
++++ b/hibana/kernels/qsa/selection.py
+@@ -40,7 +40,8 @@
+
+ @triton.jit
+ def _score_kernel(Q, Aux, Table, Base, Pos, Out, stride_qr, stride_qh, stride_page, key_offset, stride_or, gcap, scale,
+-                  RATIO: tl.constexpr, HEADS: tl.constexpr, DIM: tl.constexpr, BLOCK_G: tl.constexpr):
++                  RATIO: tl.constexpr, HEADS: tl.constexpr, DIM: tl.constexpr, BLOCK_G: tl.constexpr,
++                  VISIBLE_ONLY: tl.constexpr = False):
+     # The FP32 order is spelled out (csrc/score_exact.cu's), not left to tl.sum: Triton 3.8 changed its in-thread order.
+     tl.static_assert(DIM == 128)
+     row = tl.program_id(0)
+@@ -69,21 +70,25 @@
+             p = _fold(_fold(_fold(_fold(p, BLOCK_G, 16), BLOCK_G, 8), BLOCK_G, 4), BLOCK_G, 2)
+             acc += tl.maximum(tl.reshape(p, (BLOCK_G,)), 0.0)
+         out = tl.where(live, acc * scale, out)
+-    tl.store(Out + row * stride_or + g, out, mask=g < gcap)
++        if VISIBLE_ONLY:
++            tl.store(Out + row * stride_or + g, out, mask=(g < gcap) & live)
++    if not VISIBLE_ONLY:
++        tl.store(Out + row * stride_or + g, out, mask=g < gcap)
+
+
+ def score_groups(q: torch.Tensor, aux: torch.Tensor, table: torch.Tensor, base: torch.Tensor, positions: torch.Tensor,
+-                 ratio: int, gcap: int, scale: float) -> torch.Tensor:
++                 ratio: int, gcap: int, scale: float, *, visible_only: bool = False) -> torch.Tensor:
+     """q [R, H, D] (normed, rotated); aux [pages, 2, D] (row 1: compressed keys); table flat int32
+-    page ids; base [R] offsets of each row's sequence in `table`; positions [R]. Returns [R, gcap] fp32."""
++    page ids; base [R] offsets of each row's sequence in `table`; positions [R]. Returns [R, gcap] fp32. With
++    visible_only, scores beyond each row's complete groups are unwritten."""
+     rows, heads, dim = q.shape
+     out = torch.empty((rows, gcap), dtype=torch.float32, device=q.device)
+     if rows == 0 or gcap == 0:
+         return out
+-    block = 64
++    block = 128 if visible_only else 64
+     _score_kernel[(rows, triton.cdiv(gcap, block))](
+         q, aux, table, base, positions, out, q.stride(0), q.stride(1), aux.stride(0), aux.stride(1), out.stride(0), gcap, scale,
+-        RATIO=ratio, HEADS=heads, DIM=dim, BLOCK_G=block, num_warps=4)
++        RATIO=ratio, HEADS=heads, DIM=dim, BLOCK_G=block, VISIBLE_ONLY=visible_only, num_warps=4)
+     return out
+
+
+@@ -137,10 +142,10 @@
+             and gcap in (65536, 65537, 65538) and table.dtype == torch.int32 and table.is_contiguous()
+             and q.is_cuda and torch.cuda.get_device_capability(device) == (12, 1)):
+         from .score_exact import load_exact_scorer
+-        scores = score_groups(q, aux, table, base, positions, ratio, gcap, scale)
++        scores = score_groups(q, aux, table, base, positions, ratio, gcap, scale, visible_only=True)
+         pages = torch.empty((rows, width), dtype=torch.int32, device=device)
+         counts = torch.empty(rows, dtype=torch.int32, device=device)
+-        load_exact_scorer().topk_pages_long(scores, table, base.long().contiguous(), positions.contiguous(), pages, counts)
++        load_exact_scorer().topk_pages_visible(scores, table, base.long().contiguous(), positions.contiguous(), pages, counts)
+         return pages, counts
+     if top:
+         step = rows if chunk is None else chunk
+--- a/hibana/kernels/qsa/csrc/score_exact.cu
++++ b/hibana/kernels/qsa/csrc/score_exact.cu
+@@ -244,6 +244,7 @@
+   }
+ }
+
++template <bool VisibleOnly>
+ __global__ __launch_bounds__(LT) void topk_long_kernel(
+     const float* __restrict__ scores, int64_t stride, int cols, const int32_t* __restrict__ table,
+     const int64_t* __restrict__ base, const int64_t* __restrict__ positions, int32_t* pages, int32_t* counts) {
+@@ -256,6 +257,7 @@
+   const int t = threadIdx.x, lane = t % 32, warp = t / 32;
+   const int64_t row = blockIdx.x;
+   const float* srow = scores + row * stride;
++  if constexpr (VisibleOnly) cols = min(cols, max(0, static_cast<int>((positions[row] + 1) / 4)));
+   for (int i = t; i < BINS; i += LT) hist[i] = 0;
+   for (int i = t; i < TOP; i += LT) winners[i] = 0;
+   for (int i = t; i < WIDTH; i += LT) pages[row * WIDTH + i] = -1;
+@@ -393,13 +395,14 @@
+   if (t == 0) counts[row] = target * 4 + tail;
+ }
+
++template <bool VisibleOnly>
+ void topk_pages_long(tvm::ffi::TensorView scores, tvm::ffi::TensorView table, tvm::ffi::TensorView base,
+                      tvm::ffi::TensorView positions, tvm::ffi::TensorView pages, tvm::ffi::TensorView counts) {
+   const auto dev = scores.device();
+   tvm::ffi::CUDADeviceGuard guard(dev.device_id);
+   auto stream = static_cast<cudaStream_t>(TVMFFIEnvGetStream(dev.device_type, dev.device_id));
+   if (!scores.size(0)) return;
+-  topk_long_kernel<<<scores.size(0), LT, 0, stream>>>(
++  topk_long_kernel<VisibleOnly><<<scores.size(0), LT, 0, stream>>>(
+       static_cast<const float*>(scores.data_ptr()), scores.stride(0), scores.size(1),
+       static_cast<const int32_t*>(table.data_ptr()), static_cast<const int64_t*>(base.data_ptr()),
+       static_cast<const int64_t*>(positions.data_ptr()), static_cast<int32_t*>(pages.data_ptr()),
+@@ -409,4 +412,5 @@
+ }
+ }  // namespace qsa_exact
+ TVM_FFI_DLL_EXPORT_TYPED_FUNC(score, qsa_exact::score);
+-TVM_FFI_DLL_EXPORT_TYPED_FUNC(topk_pages_long, qsa_exact::topk_pages_long);
++TVM_FFI_DLL_EXPORT_TYPED_FUNC(topk_pages_long, qsa_exact::topk_pages_long<false>);
++TVM_FFI_DLL_EXPORT_TYPED_FUNC(topk_pages_visible, qsa_exact::topk_pages_long<true>);
+--- a/tests/gpu/test_qsa_exact.py
++++ b/tests/gpu/test_qsa_exact.py
+@@ -90,6 +90,9 @@
+     counts = torch.empty(rows, dtype=torch.int32, device="cuda")
+     load_exact_scorer().topk_pages_long(scores, table, base.long(), positions.long(), pages, counts)
+     assert torch.equal(counts, want[1]) and torch.equal(pages, want[0])
++    scores.masked_fill_(torch.arange(cols, device="cuda")[None, :] >= visible[:, None], 1e9)
++    load_exact_scorer().topk_pages_visible(scores, table, base.long(), positions.long(), pages, counts)
++    assert torch.equal(counts, want[1]) and torch.equal(pages, want[0])
+
+
+ @pytest.mark.parametrize("prefix,length", [(40960, 1024), (2048, 2048)])

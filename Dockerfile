@@ -136,6 +136,11 @@ RUN git apply /opt/patches/0026-single-verify-route-budget.patch \
     && grep -q 'def _budget_select_single_kernel' hibana/kernels/flashnext_fused.py \
     && .venv/bin/python -m compileall -q hibana/kernels/flashnext_fused.py
 
+# 0027: score and rank only visible groups in the single-request verify graph.
+RUN git apply /opt/patches/0027-qsa-visible-prefix.patch \
+    && grep -q 'topk_pages_visible' hibana/kernels/qsa/csrc/score_exact.cu \
+    && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \
