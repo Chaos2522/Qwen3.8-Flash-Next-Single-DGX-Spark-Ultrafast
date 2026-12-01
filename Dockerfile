@@ -131,6 +131,11 @@ RUN git apply /opt/patches/0025-smooth-streaming-cadence.patch \
     && grep -q 'smooth_streaming=current().smooth_streaming' hibana/api/server.py \
     && .venv/bin/python -m compileall -q hibana/api/server.py hibana/engine/config.py hibana/engine/scheduler.py
 
+# 0026: one-request W3 verify skips router score work when the guaranteed set fills the budget.
+RUN git apply /opt/patches/0026-single-verify-route-budget.patch \
+    && grep -q 'def _budget_select_single_kernel' hibana/kernels/flashnext_fused.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/flashnext_fused.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \
