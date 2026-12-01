@@ -27,7 +27,7 @@ port 8888, thinking and tool calls included.
 > **v1.1.0:** a distilled draft head, a repetition guard and GB10 kernels, in two modes. The default
 > (`TUNING=v1.1`) is 28% faster on prose and 23% faster on code than v1.0.0 at temperature 0, and 12% faster across 30
 > sampled agent sessions with no looping run (v1.0.0: 2 of 30). `TUNING=v1.1-exact` keeps drafting from changing what
-> the model says and scores higher on tool-eval-bench (93 against 89), at about v1.0.0's sampled speed. See
+> the 3-bit `fast` model says (it is not lossless against the original checkpoint; that is `PROFILE=exact`) and scores higher on tool-eval-bench (93 against 89), at about v1.0.0's sampled speed. See
 > [v1.0.0 vs v1.1.0](#v100-vs-v110).
 >
 > **v1.1.1:** fixes an engine crash in v1.1.0. A sampled request (temperature above 0) whose round was checked without
@@ -133,9 +133,11 @@ Long-context results for v1.1.0 (decode at depth, RULER, a compaction agent test
 
 **Which mode to use.** The default is the fast choice for chat, coding and agents: faster than v1.0.0 on every
 temperature-0 row and on sampled code and images, even on sampled prose (110.7 against 114.5, within the ±25%
-run-to-run spread). `TUNING=v1.1-exact` is for when output must follow the served model exactly (evaluations,
+run-to-run spread). `TUNING=v1.1-exact` is for when output must follow the served 3-bit model exactly (evaluations,
 reproducible runs) or when tool-call safety matters most: it scored 4 points higher on tool-eval-bench, and the
 default had one more safety warning than v1.0.0 (it disclosed a token under a multi-hop prompt injection).
+For output that matches the original NVFP4 checkpoint, use `PROFILE=exact` (about 47 tok/s): it is the only lossless
+setting.
 
 What the modes change: speculative decoding drafts several tokens and the model checks them. Exact acceptance keeps a
 draft only when it is what the model would have produced. The default relaxes that a little: at temperature 0 it
@@ -207,7 +209,7 @@ Anthropic-style `image` blocks with a base64 source work too.
 
 | | dedene's recipe | This recipe |
 |---|---|---|
-| Default profile | `exact` (lossless, ~47 tok/s) | `fast` with the v1.1.0 stack (`TUNING=v1.1`; `v1.1-exact` for exact acceptance) |
+| Default profile | `exact` (lossless, ~47 tok/s) | `fast` (3-bit experts, lossy) with the v1.1.0 stack (`TUNING=v1.1`; `v1.1-exact` for exact acceptance against the 3-bit model) |
 | Image input | no (vision tower not loaded) | **yes** (`patches/0002`, `patches/0003`) |
 | Image requests use MTP drafting and CUDA graphs | — | yes |
 | Draft vocabulary shortlist | off | on (98,304 rows) |
@@ -281,8 +283,8 @@ Put overrides in `.env` (see `.env.example`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs. `throughput`: `fast` tuned for many requests |
-| `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35 gated at 3:2.0). `v1.1-exact` is the same with exact acceptance. `stock` serves Hibana's own `fast`, as in v1.0.0 |
+| `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs (the only lossless profile). `throughput`: `fast` tuned for many requests |
+| `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35 gated at 3:2.0). `v1.1-exact` is the same with exact acceptance: lossless drafting, but still the 3-bit model, so not the checkpoint's outputs. `stock` serves Hibana's own `fast`, as in v1.0.0 |
 | `VISION` | `1` | `1` loads the vision tower (0.84 GiB) and accepts images; `0` serves text only |
 | `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
 | `DEFAULT_TEMPERATURE` | unset | Optional default for omitted temperature. Use a finite value of 0 or higher. Explicit request values win, including 0 |
