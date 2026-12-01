@@ -9,7 +9,7 @@
 -        # from the persistent pool; the CuTe dispatcher handles FP32 pools only.
 +        views = window.layer[self.layer_id]
 +        from hibana.kernels.gdn_prefill import backend as gdn_prefill_backend
-+        if gdn_prefill_backend(q, k, v, ssm_states) == "cute":
++        if t >= 256 and gdn_prefill_backend(q, k, v, ssm_states) == "cute":
 +            from hibana.kernels.fla.l2norm import l2norm_fwd
 +            from hibana.kernels.cute.gdn.delta_rule_sm120 import delta_rule_prefill_dsl
 +            packed = ssm_states.contiguous()
