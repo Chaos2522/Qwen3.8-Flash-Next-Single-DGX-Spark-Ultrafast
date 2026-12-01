@@ -99,6 +99,11 @@ RUN git apply /opt/patches/0017-hyper-mix-prepack.patch \
 RUN git apply /opt/patches/0018-api-max-model-len.patch \
     && grep -q 'max_model_len' hibana/api/server.py \
     && .venv/bin/python -m compileall -q hibana/api/server.py
+# 0019: key SSD prefix store by snapshot weight files (upstream 005513af, hibana#14).
+RUN git apply /opt/patches/0019-ssd-weight-identity.patch \
+    && grep -q 'snapshot_identity' hibana/weights/safetensors.py \
+    && grep -q 'weights_identity' hibana/engine/executor.py \
+    && .venv/bin/python -m compileall -q hibana/engine/executor.py hibana/target.py hibana/weights/safetensors.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
