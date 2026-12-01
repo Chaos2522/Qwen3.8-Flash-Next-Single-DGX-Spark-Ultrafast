@@ -116,6 +116,10 @@ RUN git apply /opt/patches/0021-prefill-gdn-fp8-algos.patch \
 RUN git apply /opt/patches/0022-cute-gdn-prefill-int8.patch \
     && grep -q 'delta_rule_prefill_dsl' hibana/model/gdn.py \
     && .venv/bin/python -m compileall -q hibana/model/gdn.py
+# 0023: lower w3_moe.WIDE_ROWS from 1024 to 256 (-17 ms additional 561-token TTFT; -13.9% total vs v1.4.0; zero decode impact).
+RUN git apply /opt/patches/0023-w3-moe-wide-rows256.patch \
+    && grep -q '^WIDE_ROWS = 256' hibana/kernels/w3_moe.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/w3_moe.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
