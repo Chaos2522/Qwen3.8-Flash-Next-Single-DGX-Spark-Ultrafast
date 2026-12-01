@@ -306,13 +306,14 @@ Put overrides in `.env` (see `.env.example`).
 | `CONTEXT` | `262144` | Largest prompt plus output per request |
 | `SSD` / `SSD_GIB` | `on` / `100` | Prefix cache tier on the NVMe, in `DATA_DIR/ssd` |
 | `HOST_FLOOR_GIB` | `12` | Memory left for everything else; Hibana's memory guard stops the server below half of it |
+| `SMOOTH_STREAMING` | `0` | Set to `1` to shorten streaming pauses when one long prompt arrives during decode. Keeps the full prefill chunk size and does not change solo decode. Mixed-load throughput may vary. |
 | `HOST` / `PORT` | `0.0.0.0` / `8888` | Listen address |
 | `LOG_REQUESTS` | `1` | One JSON line per HTTP request on stdout. Set `0` to turn request logs off |
 | `LOG_IGNORE` | empty | Extra comma-separated paths to skip (on top of `/health`, `/ready`, `/metrics`) |
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v20` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v31` | Engine image tag |
 
 ## Quality and limits
 

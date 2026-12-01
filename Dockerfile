@@ -126,6 +126,11 @@ RUN git apply /opt/patches/0024-qsa-graph-page-selection.patch \
     && grep -q 'fused_topk=fused_topk' hibana/model/flashnext/indexer.py \
     && .venv/bin/python -m compileall -q hibana/kernels/qsa/selection.py hibana/model/flashnext/indexer.py
 
+# 0025: opt-in cadence for an existing stream during prompt prefill.
+RUN git apply /opt/patches/0025-smooth-streaming-cadence.patch \
+    && grep -q 'smooth_streaming=current().smooth_streaming' hibana/api/server.py \
+    && .venv/bin/python -m compileall -q hibana/api/server.py hibana/engine/config.py hibana/engine/scheduler.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \

@@ -1,0 +1,109 @@
+diff --git a/hibana/engine/config.py b/hibana/engine/config.py
+--- a/hibana/engine/config.py
++++ b/hibana/engine/config.py
+@@ -130,6 +130,7 @@
+     mtp_qsa_guide_min_context: int = 65536    # HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT: minimum context before guided drafting activates
+     qsa_prefill_backend: str = "original"    # HIBANA_QSA_PREFILL_BACKEND: original, auto, optimized (SM121 TP1/TP2, <=32K)
+     ple_resident: str = "auto"                 # HIBANA_PLE_RESIDENT: Flash-Next's PLE table in device memory, each tensor-parallel rank its share of the heads; auto: on two Sparks, 0: off
++    smooth_streaming: bool = False             # HIBANA_SMOOTH_STREAMING: yield sooner to an active decode
+     # --- the SSD tier (cache/ssd.py) under the GPU prefix cache
+     ssd: bool = False                         # HIBANA_SSD
+     ssd_gib: float = 200.0                    # HIBANA_SSD_GIB: its capacity
+@@ -224,6 +225,7 @@
+             mtp_qsa_guide_min_context=_positive(e, "HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT", 65536),
+             qsa_prefill_backend=_str(e, "HIBANA_QSA_PREFILL_BACKEND", "original"),
+             ple_resident=e.get("HIBANA_PLE_RESIDENT", "auto"),
++            smooth_streaming=_flag(e, "HIBANA_SMOOTH_STREAMING"),
+             ssd=_flag(e, "HIBANA_SSD"),
+             ssd_gib=float(e.get("HIBANA_SSD_GIB") or "200"),
+             ssd_dir=_str(e, "HIBANA_SSD_DIR", SSD_DIR),
+diff --git a/hibana/api/server.py b/hibana/api/server.py
+--- a/hibana/api/server.py
++++ b/hibana/api/server.py
+@@ -952,7 +952,8 @@
+     # a burst as wide as the batch must queue, not be refused: the queue holds at least two batches
+     cfg = SchedulerConfig(max_running=ex.profile.max_batch, max_queued=max(ex.profile.max_queued, 2 * ex.profile.max_batch),
+                           chunk_size=ex.profile.chunk_size, prefill_budget=ex.profile.prefill_budget,
+-                          solo_chunk_size=ex.profile.solo_chunk_size)
++                          solo_chunk_size=ex.profile.solo_chunk_size,
++                          smooth_streaming=current().smooth_streaming)
+     sched = Scheduler(ex, cfg)
+     if not get_tp_info().is_primary():
+         log(f"tensor-parallel rank {get_tp_info().rank}: serving the primary rank's requests")
+diff --git a/hibana/engine/scheduler.py b/hibana/engine/scheduler.py
+--- a/hibana/engine/scheduler.py
++++ b/hibana/engine/scheduler.py
+@@ -35,6 +35,7 @@
+     prefill_max_waits: int = 4  # prefill steps a request may be passed over before it goes first (bounds its wait)
+     decode_steps_per_chunk: int = 1  # decode steps run after each prefill step
+     reserve_tokens: int = 64  # pages kept spare per admitted request for decoding
++    smooth_streaming: bool = False  # yield to decode after one chunk for a lone waiting prefill
+
+     def __post_init__(self) -> None:
+         for name in ("max_running", "max_queued", "chunk_size", "prefill_budget", "decode_steps_per_chunk"):
+@@ -159,11 +160,13 @@
+         self._reap()
+         self._admit()
+         if self.prefilling:
++            # Keep the second prefill opportunity if another request arrives during the first chunk.
++            yielding = self.prefilling[0] if self.cfg.smooth_streaming and self.running and len(self.prefilling) == 1 else None
+             self._prefill_step()
+             if self.on_progress:
+                 self.on_progress()
+             self._admit()
+-            if self.prefilling:
++            if self.prefilling and not (self.running and len(self.prefilling) == 1 and self.prefilling[0] is yielding):
+                 self._prefill_step()
+                 if self.on_progress:
+                     self.on_progress()
+diff --git a/tests/unit/test_scheduler.py b/tests/unit/test_scheduler.py
+--- a/tests/unit/test_scheduler.py
++++ b/tests/unit/test_scheduler.py
+@@ -240,9 +240,10 @@
+     assert len(ex.kv_pool._free) == total
+
+
+-def test_decode_never_waits_more_than_two_prefill_steps():
++@pytest.mark.parametrize("smooth_streaming, chunks", [(False, 2), (True, 1)])
++def test_decode_never_waits_more_than_two_prefill_steps(smooth_streaming, chunks):
+     ex = FakeExecutor()
+-    sched = Scheduler(ex, SchedulerConfig(chunk_size=1024, prefill_budget=1024))
++    sched = Scheduler(ex, SchedulerConfig(chunk_size=1024, prefill_budget=1024, smooth_streaming=smooth_streaming))
+     a = submit(sched, ex, 64, 64)
+     run_steps = 0
+     while a.state != State.RUNNING:
+@@ -256,18 +257,19 @@
+         # every step with prefilling work still advances a's decode by one token
+         gaps.append(ex.clock - last)
+         last = ex.clock
+-    # one prefill step, plus one more for requests that arrived meanwhile
+-    assert max(gaps) <= 2 * (1024 / PREFILL_TOKS_PER_S) + DECODE_STEP_S + 1e-9
++    assert max(gaps) == pytest.approx(chunks * (1024 / PREFILL_TOKS_PER_S) + DECODE_STEP_S)
+
+
+-def test_solo_prefill_takes_the_solo_chunk_until_another_request_needs_the_gpu():
++@pytest.mark.parametrize("smooth_streaming", [False, True])
++def test_solo_prefill_takes_the_solo_chunk_until_another_request_needs_the_gpu(smooth_streaming):
+     """A request prefilling alone with nothing decoding takes solo_chunk_size per step; once a second request is
+     admitted (or anything decodes), steps go back to chunk_size so no decode waits on the longer chunk."""
+     ex = FakeExecutor()
+     sizes = []
+     original = ex.prefill_batch
+     ex.prefill_batch = lambda chunks: (sizes.append([n for _, n in chunks]), original(chunks))
+-    sched = Scheduler(ex, SchedulerConfig(chunk_size=4096, prefill_budget=4096, solo_chunk_size=8192))
++    sched = Scheduler(ex, SchedulerConfig(chunk_size=4096, prefill_budget=4096, solo_chunk_size=8192,
++                                          smooth_streaming=smooth_streaming))
+     first = submit(sched, ex, 20_000, 4)
+     sched.step()  # a step runs up to two prefill chunks
+     assert sizes == [[8192], [8192]]
+diff --git a/docs/operations.md b/docs/operations.md
+--- a/docs/operations.md
++++ b/docs/operations.md
+@@ -105,6 +105,7 @@
+ | `HIBANA_SSM_WINDOW` | 16 | With an `int8` or `int4` recurrent state: committed tokens per requantization (8, 16 or 32) |
+ | `HIBANA_SSM_COMPENSATORS` | 4 (8 for `int4`) | With an `int8` or `int4` recurrent state: FP16 rank-one outlier terms kept beside it (0 to 16) |
+ | `HIBANA_GDN_PREFILL` | `auto` | GDN prefill kernels: `auto` (CuTe on SM12x where supported), `cute` or `triton` |
++| `HIBANA_SMOOTH_STREAMING` | off | With one prefill and an active decode, yield after the first chunk unless another prefill arrives |
+ | `HIBANA_TRUNK_KEEP_BF16` | unset | A diagnostic: a regex of Flash-Next trunk projections kept in BF16 |
+ | `HIBANA_DEBUG_SYNC` | off | `1` synchronizes after each phase, so an asynchronous CUDA fault names the phase and batch that launched it |
+ | `HIBANA_CUDA_ARCH` | `12.1a` | The architecture the CUDA kernels built on first use target |

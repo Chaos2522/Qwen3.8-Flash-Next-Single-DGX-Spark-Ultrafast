@@ -4,7 +4,7 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v30}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v31}
   build:
     context: .
     args:
@@ -71,6 +71,7 @@ services:
       SSD: ${SSD:-on}
       SSD_GIB: ${SSD_GIB:-100}
       HOST_FLOOR_GIB: ${HOST_FLOOR_GIB:-12}
+      SMOOTH_STREAMING: ${SMOOTH_STREAMING:-0}
       HOST: ${HOST:-0.0.0.0}
       PORT: ${PORT:-8888}
       # Image input (patches 0002 and 0003): 1 loads the vision tower (0.84 GiB), 0 serves text only.
