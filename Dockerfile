@@ -112,6 +112,10 @@ RUN git apply /opt/patches/0020-hyper-prefill-rows256.patch \
 RUN git apply /opt/patches/0021-prefill-gdn-fp8-algos.patch \
     && grep -q '(8192, 2560): 3' hibana/kernels/prefill_gemm.py \
     && .venv/bin/python -m compileall -q hibana/kernels/prefill_gemm.py
+# 0022: enable SM120/SM121 CuTe GDN prefill for int8 SSM state pools (3.48x faster GDN prefill, -1.82s off 100K TTFT).
+RUN git apply /opt/patches/0022-cute-gdn-prefill-int8.patch \
+    && grep -q 'delta_rule_prefill_dsl' hibana/model/gdn.py \
+    && .venv/bin/python -m compileall -q hibana/model/gdn.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
