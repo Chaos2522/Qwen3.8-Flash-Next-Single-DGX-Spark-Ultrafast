@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Qwen3.8 Flash Next on one NVIDIA DGX Spark, v1.1.0: 132 tok/s on prose, 2.8× faster than the baseline recipe (typical NVFP4 + MTP recipe 46.6 tok/s, this recipe 132.4 tok/s). 109 tok/s on agent-session replays (30-run replay, temperature 1.0), 154 tok/s on code, 296 tok/s total across 4 concurrent requests." src="media/header.jpg">
+  <img alt="Qwen3.8 Flash Next on one NVIDIA DGX Spark, v1.4.0: 144 tok/s on prose, 3.1× faster than the baseline recipe (typical NVFP4 + MTP recipe 46.6 tok/s, this recipe 144.1 tok/s). 109 tok/s on sampled prose (temperature 1.0, median of 10), 164 tok/s on code, 337 tok/s total across 4 concurrent requests." src="media/header.jpg">
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@ port 8888, thinking and tool calls included.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/speed-chart-dark.png">
-  <img alt="Bar chart: this recipe (v1.1.0) streams 132.4 tok/s on English prose vs 46.6 for a typical recipe, 153.6 vs 58.3 on code, 114.0 on prose about an image, and 296.3 vs 97.3 total with 4 requests at once" src="media/speed-chart-light.png">
+  <img alt="Bar chart: this recipe (v1.4.0) streams 144.1 tok/s on English prose vs 46.6 for a typical recipe, 164.2 vs 58.3 on code, 118.4 on prose about an image, and 337.4 vs 97.3 total with 4 requests at once; sampled at temperature 1.0 it streams 109.0, 123.4, 93.7 and 208.9" src="media/speed-chart-light.png">
 </picture>
 
 <details>
@@ -268,7 +268,7 @@ Put overrides in `.env` (see `.env.example`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/quality-chart-dark.png">
-  <img alt="Quality panels. v1.1.0 on this build: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
+  <img alt="Quality panels. v1.4.0 against v1.3.0, same session: tool-eval-bench 86 and 86; hard mode 55 and 55 of 70; 60-step chained calculation 5 of 5 for v1.3.0, v1.4.0 and the rejected accept_soft 2.0 candidate; 300-item list runs that looped 1, 2 and 4 of 5 (only the rejected candidate looped in the visible answer). v1.1.0 against v1.0.0: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
 </picture>
 
 - **v1.1.0 against v1.0.0 on the same day** (details in [bench/ab-20261124](bench/ab-20261124/README.md)):
