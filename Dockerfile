@@ -104,6 +104,10 @@ RUN git apply /opt/patches/0019-ssd-weight-identity.patch \
     && grep -q 'snapshot_identity' hibana/weights/safetensors.py \
     && grep -q 'weights_identity' hibana/engine/executor.py \
     && .venv/bin/python -m compileall -q hibana/engine/executor.py hibana/target.py hibana/weights/safetensors.py
+# 0020: lower hyper_prefill.ROWS from 1024 to 256 (1.84x faster HyperConnection.mix on 256-1023 token prefills).
+RUN git apply /opt/patches/0020-hyper-prefill-rows256.patch \
+    && grep -q '^ROWS = 256' hibana/kernels/hyper_prefill.py \
+    && .venv/bin/python -m compileall -q hibana/kernels/hyper_prefill.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
