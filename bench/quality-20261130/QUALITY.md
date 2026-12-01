@@ -58,8 +58,27 @@ Back-to-back same-session comparison:
 | 4 requests T=1.0 (sampled) | **209.7 tok/s** (runs 209.7, 225.5, 196.2) | 205.0 tok/s | `bench.py` (+2.3%) |
 | 100K context T=1.0 (sampled) | **93.0 tok/s** (prompt 100,460; TTFT 17.62 s) | 101.0 tok/s (v1.2.0) | 1 run |
 
+## Same-Session Interleaved A/B (`bench/bench.py`, ref-1, cand-1, ref-2, cand-2)
+
+Date: 2026-11-30 7:29 PM to 7:51 PM ET. Fresh container start per round.
+- **Other host CPU/GPU processes noted before start (left untouched):** `chromium` (~19.9% CPU across 3 processes), `node` (3.3% CPU), `x11vnc` (0.5% CPU), `gnome-remote-desktop-daemon` (277 MiB GPU).
+- **Ref:** `v1.3.0` (`d474b74d-v12`, `v1.3.0:tools/serve.sh`, `s=0.35`, `step_cost=0.055`).
+- **Cand:** final `goal/speed-20261130` (`d474b74d-v20`, `s=0.35`, gate `3:2.0`, `step_cost=0.045`).
+
+| Workload | Ref median (all 6/10 runs) | Cand median (all 6/10 runs) | Delta | Gap vs run spread |
+|---|---|---|---|---|
+| **prose T0** | **121.5** (`118.9, 121.4, 126.2; 119.6, 121.5, 123.1`) | **144.1** (`120.7, 143.6, 149.1; 123.8, 144.7, 148.7`) | **+18.7%** (+22.6) | **Larger than ref spread** (ref spread 7.3; 4/6 cand runs >143 vs ref max 126.2) |
+| **code T0** | **163.9** (`162.8, 165.1, 170.1; 162.4, 161.7, 169.5`) | **164.2** (`158.4, 164.4, 167.6; 157.9, 163.9, 167.3`) | +0.1% (+0.3) | Within spread |
+| **image prose T0** | **114.6** (`117.1, 103.1, 114.9; 115.5, 102.1, 114.3`) | **118.4** (`117.9, 116.1, 132.0; 118.9, 116.2, 131.9`) | +3.3% (+3.8) | Within spread (consistent +3 to +4.6 in both rounds) |
+| **prose T1.0** | **110.1** (`115.4, 88.0, 102.8, 121.4, 106.7; 90.8, 117.8, 97.5, 121.3, 113.4`) | **109.0** (`88.3, 107.7, 108.2, 94.9, 109.7; 115.7, 113.9, 110.0, 104.3, 118.3`) | -1.0% (-1.1) | Within spread |
+| **code T1.0** | **125.6** (`129.2, 116.2, 128.5, 121.9, 127.1; 122.8, 130.0, 120.9, 128.8, 124.1`) | **123.4** (`124.6, 122.8, 115.6, 141.5, 123.1; 135.0, 123.8, 134.2, 112.2, 116.9`) | -1.7% (-2.2) | Within spread |
+| **image prose T1.0** | **92.7** (`97.8, 94.3, 87.7, 90.3, 96.3; 92.8, 92.5, 89.4, 94.8, 91.0`) | **93.7** (`91.6, 96.1, 89.8, 91.5, 92.0; 100.2, 94.8, 97.4, 95.8, 92.5`) | +1.1% (+1.0) | Within spread |
+| **4 requests T1.0** | **223.1** (`211.5, 233.6, 250.1; 201.7, 222.6, 223.6`) | **208.9** (`204.2, 198.5, 207.7; 239.8, 210.2, 245.2`) | -6.3% (-14.2) | Within spread |
+| **4 requests T0** | **273.5** (`270.9, 276.1, 302.1; 264.3, 270.3, 291.4`) | **337.4** (`429.2, 440.7, 336.5; 283.9, 288.9, 338.4`) | **+23.4%** (+63.9) | **Larger than ref spread** (ref spread 37.8; gap +63.9) |
+
 ## Raw Files
 - `test1_lossless.py`, `test1_ref.json`, `test1_ref_run2.json`, `test1_cand.json`, `test1_cand_055.json`
 - `test2_loops.py`, `test2_ref.json`, `test2_cand_20.json`, `test2_cand_035.json`
 - `test3_tooleval_ref.json`, `test3_tooleval_cand035.json`, `test3_tooleval_cand035_b2b.json`
 - `bench_final_cand035.txt`, `bench_100k_cand035.txt`
+- `ab_ref_1.json`, `ab_cand_1.json`, `ab_ref_2.json`, `ab_cand_2.json`
