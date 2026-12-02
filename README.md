@@ -15,6 +15,8 @@ Most Qwen3.8-Flash-Next recipes reach ~45–50 tok/s on a Spark (vLLM/SGLang/Ten
 and adds **image input** for Flash-Next, which upstream Hibana does not load. OpenAI- and Anthropic-compatible API on
 port 8888, thinking and tool calls included.
 
+> **v1.5.0:** faster long-context decode and faster prefill, with the default profile's quality unchanged on our tests. Two patches cut the verify-time sparse attention to the groups a request can see and reuse the fused page selector inside the single-request graph (48K decode +1.2% to +2.1%); four more speed up prefill (561-token TTFT 318.1 to 274.0 ms, 30.6K uncached prefill 9.520 to 8.201 s); the router's score and budgeted selection are fused for one-request verify calls; `SMOOTH_STREAMING=1` halves the longest pause in a mixed load; and an empty-attention-split NaN is fixed. tool-eval-bench reads 88 against v1.4.0's 86 in the same session. See [RELEASE-NOTES-v1.5.0.md](RELEASE-NOTES-v1.5.0.md). Upgrade with `git pull && docker compose up -d --build --wait`.
+
 > **v1.4.0:** faster temperature-0 decoding on the default profile. Three patches run independent work side by side inside the captured CUDA graphs with bit-identical output, upstream Hibana's faster sparse scorer, gated sampled acceptance and rounding-rejection fix are backported, and the draft step cost drops to 0.045. Against v1.3.0 in the same session, prose at temperature 0 rose from 121.5 to 144.1 tok/s and 4 requests from 273.5 to 337.4 tok/s total; sampled speed and tool-eval-bench (86) are unchanged. Per-request JSON logging (#22) ships too. See [RELEASE-NOTES-v1.4.0.md](RELEASE-NOTES-v1.4.0.md). Upgrade with `git pull && docker compose up -d --build --wait`.
 
 <details>
@@ -51,29 +53,29 @@ port 8888, thinking and tool calls included.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/speed-chart-dark.png">
-  <img alt="Bar chart: this recipe (v1.4.0) streams 144.1 tok/s on English prose vs 46.6 for a typical recipe, 164.2 vs 58.3 on code, 118.4 on prose about an image, and 337.4 vs 97.3 total with 4 requests at once; sampled at temperature 1.0 it streams 109.0, 123.4, 93.7 and 208.9" src="media/speed-chart-light.png">
+  <img alt="Bar chart: this recipe (v1.5.0) streams 146.9 tok/s on English prose vs 46.6 for a typical recipe, 166.0 vs 58.3 on code, 123.6 on prose about an image, and 316.0 vs 97.3 total with 4 requests at once; sampled at temperature 1.0 it streams 124.3, 126.4, 92.3 and 212.2" src="media/speed-chart-light.png">
 </picture>
 
 <details>
 <summary><b>Exact numbers</b></summary>
 
-| tok/s, one DGX Spark | Typical recipe (TensorFold, NVFP4 + MTP) | Hibana `exact` | **This recipe** (v1.4.0, Hibana `fast` + images) |
+| tok/s, one DGX Spark | Typical recipe (TensorFold, NVFP4 + MTP) | Hibana `exact` | **This recipe** (v1.5.0, Hibana `fast` + images) |
 |---|---:|---:|---:|
-| English prose, 1 request | 46.6 | 45.2 | **144.1** |
-| Code, 1 request | 58.3 | 50.7 | **164.2** |
-| Prose about an image, 1 request | no images | no images | **118.4** |
-| 4 requests at once, total | 97.3 | 96.6 | **337.4** |
-| Prose, sampled (temperature 1.0), 1 request | | | 109.0 |
-| Code, sampled (temperature 1.0), 1 request | | | 123.4 |
-| Prose about an image, sampled, 1 request | | | 93.7 |
-| 4 requests, sampled, total | | | 208.9 |
+| English prose, 1 request | 46.6 | 45.2 | **146.9** |
+| Code, 1 request | 58.3 | 50.7 | **166.0** |
+| Prose about an image, 1 request | no images | no images | **123.6** |
+| 4 requests at once, total | 97.3 | 96.6 | **316.0** |
+| Prose, sampled (temperature 1.0), 1 request | | | 124.3 |
+| Code, sampled (temperature 1.0), 1 request | | | 126.4 |
+| Prose about an image, sampled, 1 request | | | 92.3 |
+| 4 requests, sampled, total | | | 212.2 |
 
 </details>
 
 Decode speed, timed from the first output token, thinking on (the default). Temperature 0 unless marked, 512 output
-tokens (1,024 for sampled rows). This recipe's column was measured 2026-11-30 on its default settings
-(`PROFILE=fast`, `TUNING=v1.1`, `VISION=1`): medians of 6 runs (10 for single sampled rows) across two fresh starts,
-interleaved with v1.3.0 in the same session ([bench/quality-20261130](bench/quality-20261130/QUALITY.md)). The TensorFold and `exact` columns are
+tokens (1,024 for sampled rows). This recipe's column was measured 2026-12-01 on its default settings
+(`PROFILE=fast`, `TUNING=v1.1`, `VISION=1`): medians of six bench runs per release, alternating order with a fresh
+start before each, against v1.4.0 in the same session ([bench/v15-speed](bench/v15-speed/STATUS.md)). The TensorFold and `exact` columns are
 dedene's measurements from 2026-11-16
 ([MiaAI-Lab TensorFold recipe](https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold) on NVIDIA's
 FP4-Local checkpoint), same prompt types and method. dedene measured Hibana's stock `fast` at 102.0 on prose and 123.2
@@ -81,6 +83,30 @@ on code; the rest of the gain comes from this repo's draft head, kernels and v1.
 
 Sampled requests are slower because fewer drafted tokens survive verification at temperature 1.0. Prefill is
 about 3,400 tok/s at 2K tokens in v1.1.0, slower than v1.0.0 (see [limits](#quality-and-limits)).
+
+### v1.4.0 vs v1.5.0
+
+Same Spark, same session (2026-12-01), v1.4.0 and v1.5.0 alternated with a fresh start before each of six rounds.
+`bench/bench.py` medians in tok/s. Full results and raw files: [bench/v15-speed](bench/v15-speed/STATUS.md).
+
+| | v1.4.0 | **v1.5.0** (default, `TUNING=v1.1`) |
+|---|---:|---:|
+| Prose, temperature 0 | 144.8 | **146.9** |
+| Code, temperature 0 | 162.5 | **166.0** |
+| Prose about an image, temperature 0 | 122.3 | **123.6** |
+| 4 requests, temperature 0, total | 294.5 | **316.0** |
+| Prose, temperature 1.0 | 114.3 | **124.3** |
+| Code, temperature 1.0 | 124.6 | **126.4** |
+| Prose about an image, temperature 1.0 | 91.1 | **92.3** |
+| 4 requests, temperature 1.0, total | **214.7** | 212.2 |
+| 8 mixed requests, `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, total | **311.4** | 291.7 |
+| tool-eval-bench (hard mode on) / hard mode | 86 / 55 of 70 | **88** / 54 of 70 |
+| 60-step chained calculation, correct of 5 | 5 | 5 |
+| 300-item list, runs that looped (of 5) | 1, reasoning only | 2, reasoning only |
+
+The greedy cells and the 4-request total gained 1.0% to 7.3%. Sampled cells move with the text each run produces, so
+the +8.7% on sampled prose and the -1.1% on 4 sampled requests are the least certain rows. The 8-request throughput
+total read 6% lower across three rounds with overlapping ranges, so treat it as unconfirmed rather than improved.
 
 ### v1.3.0 vs v1.4.0
 
@@ -273,7 +299,35 @@ Anthropic-style `image` blocks with a base64 source work too.
 - `patches/0016-gdn-conv-overlap.patch` (v1.4.0): runs the GDN `in_z` and `in_ba` projections on a side stream next to
   the verify convolution, with a per-stream split-K workspace for the 3-bit matrix multiply. Bit-identical output.
 
-All sixteen patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
+- `patches/0017-hyper-mix-prepack.patch` (v1.5.0): pre-packs the HyperConnection mix weights once at warmup into the
+  layout the tensor-core kernel reads, so decode calls load one contiguous 512-byte chunk per warp with no shuffles.
+  Bit-identical output, about 0.6 ms per verify round.
+- `patches/0018-api-max-model-len.patch` (v1.5.0): reports `max_model_len` in `/v1/models`, so clients that read it
+  size their requests correctly.
+- `patches/0019-ssd-weight-identity.patch` (v1.5.0): keys the SSD prefix store by the snapshot's weight files, so a
+  changed checkpoint cannot reuse another one's cached prefixes.
+- `patches/0020-hyper-prefill-rows256.patch` (v1.5.0): runs the HyperConnection mix at 256 rows per block during
+  prefill instead of 1,024, which is faster on GB10 for 256 to 1,023-token chunks. Decode is unaffected.
+- `patches/0021-prefill-gdn-fp8-algos.patch` (v1.5.0): adds the missing cuBLASLt tactics for the GDN prefill shapes at
+  4,096 and 8,192 rows. Bit-exact against `torch._scaled_mm`, about 18 ms less GPU time per 8K chunk.
+- `patches/0022-cute-gdn-prefill-int8.patch` (v1.5.0): enables the CuTe GDN prefill kernel for `int8` SSM state pools
+  from 256 tokens up. It is gated below 256 tokens so short prompts keep the Triton path's exact bits.
+- `patches/0023-w3-moe-wide-rows256.patch` (v1.5.0): routes prefill MoE calls from 256 rows to the wide 3-bit kernel
+  instead of the narrow one. Decode is unaffected.
+- `patches/0024-qsa-graph-page-selection.patch` (v1.5.0): runs the existing fused QSA page selector in the
+  single-request verify graph instead of the two-launch Triton path. Identical page order and counts.
+- `patches/0025-smooth-streaming-cadence.patch` (v1.5.0): adds the opt-in `SMOOTH_STREAMING=1` scheduler cadence.
+  When one request is decoding and exactly one is prefilling, the step yields after a single prefill chunk, which
+  halves the longest visible pause in a mixed load. Off by default.
+- `patches/0026-single-verify-route-budget.patch` (v1.5.0): fuses the router score sum and the budgeted expert
+  selection into one kernel for one-request verify calls of 5 to 9 rows, skipping the score tensor entirely. Route
+  choices and weights are bit-identical.
+- `patches/0027-qsa-visible-prefix.patch` (v1.5.0): scores and ranks only the groups a verify row can see, with a
+  128-group tile. Identical pages; about 0.19 ms per round at 48K.
+- `patches/0028-qsa-empty-split-merge.patch` (v1.5.0): masks the partial-output read of empty sparse-attention splits,
+  which could otherwise pick up stale NaN scratch. Correctness fix.
+
+All twenty-eight patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
 
 ## Settings
 
@@ -287,6 +341,8 @@ Put overrides in `.env` (see `.env.example`).
 | `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
 | `DEFAULT_TEMPERATURE` | unset | Optional default for omitted temperature. Use a finite value of 0 or higher. Explicit request values win, including 0 |
 | `DEFAULT_TOP_P` | unset | Optional default for omitted top-p. Use a number in (0, 1]. Explicit request values win |
+| `SMOOTH_STREAMING` | `0` | `1` makes a scheduler step yield after one prefill chunk while exactly one request decodes and one prefills. Halves the longest visible pause in a mixed load; solo decode is unchanged |
+| `SPEC_STEP_COST` | profile value | Draft-step cost the adaptive depth policy charges per extra draft position. Higher values draft fewer positions. At 48K the effect depends on the text produced, so measure your own traffic before changing it |
 | `HIBANA_THINK_GUARD` | profile's | `1` enables the repetition guard, `0` disables it. Fast v1.1 tuning enables it |
 | `HIBANA_TG_LONG_VIS_K` / `HIBANA_TG_LONG_VIS_HARD_K` / `HIBANA_TG_LONG_VIS_NOV_MAX` | `8` / `12` / `0.30` | Visible-text repetition counts and novelty threshold. Compose also forwards the other `HIBANA_TG_*` settings listed in `compose.yaml` |
 | `HIBANA_TG_LONG_VIS_N` | `64` | Visible-text long pattern width in tokens. Longer patterns help distinguish links that share a URL prefix |
@@ -322,6 +378,13 @@ Put overrides in `.env` (see `.env.example`).
   <img alt="Quality panels. v1.4.0 against v1.3.0, same session: tool-eval-bench 86 and 86; hard mode 55 and 55 of 70; 60-step chained calculation 5 of 5 for v1.3.0, v1.4.0 and the rejected accept_soft 2.0 candidate; 300-item list runs that looped 1, 2 and 4 of 5 (only the rejected candidate looped in the visible answer). v1.1.0 against v1.0.0: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
 </picture>
 
+- **v1.5.0 against v1.4.0 in the same session** (details in [bench/v15-speed](bench/v15-speed/STATUS.md)):
+  tool-eval-bench read 88 against 86 (183 against 179 of 208 points; hard mode 54 against 55 of 70). The throughput
+  profile (`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`) read 88 against 86 over three trials, so its hard-mode score
+  did not move down. A 60-step chained calculation was right in 5 of 5 runs for both. Asked for a 300-item list,
+  v1.5.0's reasoning looped in 2 of 5 runs against 1 of 5, and one v1.5.0 run stopped at 289 of the 300 items; no run
+  in either release looped in the visible answer. With `TUNING=v1.1-exact` at temperature 0, all 5 test prompts came
+  back byte-identical between the two releases, and `PROFILE=exact` was identical on all 5 as well.
 - **v1.4.0 against v1.3.0 in the same session** (details in [bench/quality-20261130](bench/quality-20261130/QUALITY.md)):
   tool-eval-bench 86 for both (179 against 178 of 208 points, hard mode 55 of 70 each). A 60-step chained
   calculation was right in 5 of 5 runs for both. Asked for a 300-item list, v1.4.0's reasoning looped in 2 of 5 runs
