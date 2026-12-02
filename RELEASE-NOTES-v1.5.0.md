@@ -69,9 +69,9 @@ Long context, `bench/bench.py` style requests at 48,196 input tokens, same-sessi
 | Code, temperature 0 | 147.44 | 149.19 | +1.2% |
 | Code, temperature 1.0 | 144.47 | 147.17 | +1.9% |
 
-`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, 8 mixed requests, three rounds each: v1.4.0 311.4 tok/s total
-against v1.5.0 291.7 (v1.4.0 rounds 279.1, 311.4, 315.4; v1.5.0 rounds 290.6, 291.7, 312.7). The ranges overlap
-and three rounds is thin, but the medians point 6% lower, so this is the one speed row that may have regressed.
+`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, 8 mixed requests, six rounds each: v1.4.0 303.5 tok/s total against
+v1.5.0 297.9, or 1.8% lower, inside a spread of 273.7 to 315.4 and 276.8 to 312.7. The throughput profile's aggregate
+is treated as unchanged.
 
 `PROFILE=exact`, medians of 3 runs, v1.4.0 against v1.5.0: prose at temperature 0 45.1 to 43.3 tok/s, code 49.7 to
 48.7, prose about an image 49.3 to 46.9; sampled prose 50.8 to 53.3, code 41.6 to 40.7, image 42.6 to 44.2; four
@@ -117,7 +117,6 @@ prompts, but that is five prompts, not a guarantee.
 - tool-eval-bench 3.1.1.dev5 was requested for the throughput-profile check but is not published on PyPI; the
   installed tool is 3.1.1.dev4, which is what both releases were measured with.
 - One 300-item list run in v1.5.0 finished 11 lines short. It is the only list deviation across both releases.
-- The throughput profile's 8-request total read 6% lower than v1.4.0's in a three-round check (291.7 against
-  311.4 tok/s, ranges overlapping). Its quality did not move (tool-eval-bench 88 against 86). Treat that profile's
-  aggregate as unconfirmed rather than improved.
+- The throughput profile's 8-request total is 1.8% lower than v1.4.0's over six rounds (297.9 against 303.5 tok/s,
+  ranges overlapping), so it is reported as unchanged rather than improved. Its quality did not move.
 - All tests ran on one Spark.

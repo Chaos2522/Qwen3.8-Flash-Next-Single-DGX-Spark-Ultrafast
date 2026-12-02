@@ -99,14 +99,14 @@ Same Spark, same session (2026-12-01), v1.4.0 and v1.5.0 alternated with a fresh
 | Code, temperature 1.0 | 124.6 | **126.4** |
 | Prose about an image, temperature 1.0 | 91.1 | **92.3** |
 | 4 requests, temperature 1.0, total | **214.7** | 212.2 |
-| 8 mixed requests, `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, total | **311.4** | 291.7 |
+| 8 mixed requests, `PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`, total | **303.5** | 297.9 |
 | tool-eval-bench (hard mode on) / hard mode | 86 / 55 of 70 | **88** / 54 of 70 |
 | 60-step chained calculation, correct of 5 | 5 | 5 |
 | 300-item list, runs that looped (of 5) | 1, reasoning only | 2, reasoning only |
 
 The greedy cells and the 4-request total gained 1.0% to 7.3%. Sampled cells move with the text each run produces, so
 the +8.7% on sampled prose and the -1.1% on 4 sampled requests are the least certain rows. The 8-request throughput
-total read 6% lower across three rounds with overlapping ranges, so treat it as unconfirmed rather than improved.
+total is 1.8% lower over six rounds with overlapping ranges, so it is unchanged rather than improved.
 
 ### v1.3.0 vs v1.4.0
 
