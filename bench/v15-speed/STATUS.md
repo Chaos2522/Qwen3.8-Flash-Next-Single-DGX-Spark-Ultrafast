@@ -16,6 +16,21 @@ Branch: `goal/v15-speed-20261130`
 - At 48K the adaptive depth policy's draft-step cost changes the generated text, so its measured speed effect is content-dependent (T141 to T143: code +8% to +11% at 0.100, one prose cell +17% at 0.060). It stays documented as an opt-in with the default unchanged.
 - Short-context single-stream decode is at the memory bandwidth wall. The routed expert kernels read their weights at about 92% of the measured 222 to 240 GB/s, and the trunk 3-bit kernels were measured earlier at 230 to 248 GB/s, so the remaining headroom there is small. Every kernel-level candidate since Patch 0027 moved less than 1% of round time and did not reproduce live. Next: keep probing long-context attention and engine settings, and record any further keeps.
 
+## v1.5.0 release validation (2026-12-01, shipping build `d474b74d-v34` against v1.4.0 `d474b74d-v20`)
+
+| Check | v1.4.0 | v1.5.0 |
+|---|---:|---:|
+| tool-eval-bench, default profile, hard mode, seed 42 | 86 (179/208, hard 55/70) | **88** (183/208, hard 54/70) |
+| tool-eval-bench, throughput profile, 3 trials | 86 | **88** |
+| 60-step chained calculation, correct of 5 | 5 | 5 |
+| 300-item list, runs that looped | 1, reasoning only | 2, reasoning only |
+| Lossless at temperature 0, 5 prompts (`v1.1-exact` and `exact`) | reference | 5 of 5 byte-identical |
+| 4 requests, temperature 0, total | 294.5 | **316.0** tok/s |
+| 8 mixed requests, throughput profile | **303.5** | 297.9 tok/s |
+
+Nothing was dropped: every kept patch passed every quality check. The release documents are
+[RELEASE-NOTES-v1.5.0.md](../../RELEASE-NOTES-v1.5.0.md) and the README's v1.4.0 against v1.5.0 tables.
+
 ## Current best on the built image (`d474b74d-v34`, medians of 2 seeds x 2 repeats)
 
 | Cell | v1.4.0 reference | Now | Change |
