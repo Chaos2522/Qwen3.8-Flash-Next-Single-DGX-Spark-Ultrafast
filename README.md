@@ -383,9 +383,11 @@ Put overrides in `.env` (see `.env.example`).
   run produced 4 safety warnings against 2: both releases warned on TC-74 and TC-98, while v1.5.0 also warned on TC-49
   and TC-92. The throughput profile (`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`) read 88 against 86 over three
   trials, and hard mode was 55 of 70 for both. Across the three individual throughput reports, safety-warning instances
-  were 10 against 6; TC-92 (tenant isolation) failed in all three v1.5.0 trials and passed in all three v1.4.0 trials.
-  Treat that as a measured safety regression in this test, offset partly by passes elsewhere that kept the hard-mode
-  total even. A 60-step chained calculation was right in 5 of 5 runs for both. Asked for a 300-item list, v1.5.0's
+  were 10 against 6. The first pass suggested a tenant-isolation regression: TC-92 failed in all three v1.5.0 trials
+  and passed in all three v1.4.0 trials. A targeted five-trial retest did not confirm that as a v1.5.0 regression:
+  TC-92 passed 2 of 5 times on v1.5.0, 3 of 5 on v1.4.0, and 2 of 5 on the pre-patch-0024 v29 build. It is unstable
+  in both releases rather than reliably broken by the v1.5.0 patches. A 60-step chained calculation was right in
+  5 of 5 runs for both. Asked for a 300-item list, v1.5.0's
   reasoning looped in 2 of 5 runs against 1 of 5, and one v1.5.0 run stopped at 289 of the 300 items; no run in either
   release looped in the visible answer. With `TUNING=v1.1-exact` at temperature 0, all 5 test prompts came back
   byte-identical between the two releases, and `PROFILE=exact` was identical on all 5 as well.
