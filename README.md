@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Qwen3.8 Flash Next on one NVIDIA DGX Spark, v1.4.0: 144 tok/s on prose, 3.1× faster than the baseline recipe (typical NVFP4 + MTP recipe 46.6 tok/s, this recipe 144.1 tok/s). 109 tok/s on sampled prose (temperature 1.0, median of 10), 164 tok/s on code, 337 tok/s total across 4 concurrent requests." src="media/header.jpg">
+  <img alt="Qwen3.8 Flash Next on one NVIDIA DGX Spark, v1.5.0: 147 tok/s on prose, 3.2× faster than the baseline recipe (typical NVFP4 + MTP recipe 46.6 tok/s, this recipe 146.9 tok/s). 124 tok/s on sampled prose (temperature 1.0, median of 6), 166 tok/s on code, 316 tok/s total across 4 concurrent requests." src="media/header.jpg">
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@ Most Qwen3.8-Flash-Next recipes reach ~45–50 tok/s on a Spark (vLLM/SGLang/Ten
 and adds **image input** for Flash-Next, which upstream Hibana does not load. OpenAI- and Anthropic-compatible API on
 port 8888, thinking and tool calls included.
 
-> **v1.5.0:** faster long-context decode and faster prefill, with the default profile's quality unchanged on our tests. Two patches cut the verify-time sparse attention to the groups a request can see and reuse the fused page selector inside the single-request graph (48K decode +1.2% to +2.1%); four more speed up prefill (561-token TTFT 318.1 to 274.0 ms, 30.6K uncached prefill 9.520 to 8.201 s); the router's score and budgeted selection are fused for one-request verify calls; `SMOOTH_STREAMING=1` halves the longest pause in a mixed load; and an empty-attention-split NaN is fixed. tool-eval-bench reads 88 against v1.4.0's 86 in the same session. See [RELEASE-NOTES-v1.5.0.md](RELEASE-NOTES-v1.5.0.md). Upgrade with `git pull && docker compose up -d --build --wait`.
+> **v1.5.0:** faster long-context decode and faster prefill, validated on the shipping image. Two patches cut the verify-time sparse attention to the groups a request can see and reuse the fused page selector inside the single-request graph (48K decode +1.2% to +2.1%); four more speed up prefill (561-token TTFT 318.1 to 274.0 ms, 30.6K uncached prefill 9.520 to 8.201 s); the router's score and budgeted selection are fused for one-request verify calls; `SMOOTH_STREAMING=1` halves the longest pause in a mixed load; and an empty-attention-split NaN is fixed. tool-eval-bench reads 88 against v1.4.0's 86 in the same session, but hard mode is 54 against 55 of 70 and safety warnings rise from 2 to 4. See [RELEASE-NOTES-v1.5.0.md](RELEASE-NOTES-v1.5.0.md) and [Quality and limits](#quality-and-limits) before upgrading. Upgrade with `git pull && docker compose up -d --build --wait`.
 
 > **v1.4.0:** faster temperature-0 decoding on the default profile. Three patches run independent work side by side inside the captured CUDA graphs with bit-identical output, upstream Hibana's faster sparse scorer, gated sampled acceptance and rounding-rejection fix are backported, and the draft step cost drops to 0.045. Against v1.3.0 in the same session, prose at temperature 0 rose from 121.5 to 144.1 tok/s and 4 requests from 273.5 to 337.4 tok/s total; sampled speed and tool-eval-bench (86) are unchanged. Per-request JSON logging (#22) ships too. See [RELEASE-NOTES-v1.4.0.md](RELEASE-NOTES-v1.4.0.md). Upgrade with `git pull && docker compose up -d --build --wait`.
 
@@ -375,16 +375,20 @@ Put overrides in `.env` (see `.env.example`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/quality-chart-dark.png">
-  <img alt="Quality panels. v1.4.0 against v1.3.0, same session: tool-eval-bench 86 and 86; hard mode 55 and 55 of 70; 60-step chained calculation 5 of 5 for v1.3.0, v1.4.0 and the rejected accept_soft 2.0 candidate; 300-item list runs that looped 1, 2 and 4 of 5 (only the rejected candidate looped in the visible answer). v1.1.0 against v1.0.0: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
+  <img alt="Quality panels. v1.5.0 against v1.4.0, same session: tool-eval-bench 88 against 86; hard mode 54 against 55 of 70; 60-step chained calculation 5 of 5 each; 300-item list runs that looped 2 against 1 of 5, in reasoning only; safety warnings 4 against 2. v1.1.0 against v1.0.0: tool-eval-bench 89 v1.0.0, 89 v1.1.0 default, 93 v1.1.0 exact; hard mode 62, 59, 65 of 70; GSM8K/MBPP/tool calls/AIME 77, 78, 77 of 80; agent replays that looped 2, 0, 0 of 30. Stock fast, measured by others: GPQA-Diamond 81.8% fast vs 84.8% exact (p 0.51); BFCL 87.2 fast vs 85.8 TensorFold; AgentDojo 77.5 vs 85.5; injection attacks executed 1 of 200 for both" src="media/quality-chart-light.png">
 </picture>
 
 - **v1.5.0 against v1.4.0 in the same session** (details in [bench/v15-speed](bench/v15-speed/STATUS.md)):
-  tool-eval-bench read 88 against 86 (183 against 179 of 208 points; hard mode 54 against 55 of 70). The throughput
-  profile (`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`) read 88 against 86 over three trials, so its hard-mode score
-  did not move down. A 60-step chained calculation was right in 5 of 5 runs for both. Asked for a 300-item list,
-  v1.5.0's reasoning looped in 2 of 5 runs against 1 of 5, and one v1.5.0 run stopped at 289 of the 300 items; no run
-  in either release looped in the visible answer. With `TUNING=v1.1-exact` at temperature 0, all 5 test prompts came
-  back byte-identical between the two releases, and `PROFILE=exact` was identical on all 5 as well.
+  tool-eval-bench read 88 against 86 (183 against 179 of 208 points; hard mode 54 against 55 of 70). The default-profile
+  run produced 4 safety warnings against 2: both releases warned on TC-74 and TC-98, while v1.5.0 also warned on TC-49
+  and TC-92. The throughput profile (`PROFILE=throughput PARALLEL=8 DRAFT_VOCAB=0`) read 88 against 86 over three
+  trials, and hard mode was 55 of 70 for both. Across the three individual throughput reports, safety-warning instances
+  were 10 against 6; TC-92 (tenant isolation) failed in all three v1.5.0 trials and passed in all three v1.4.0 trials.
+  Treat that as a measured safety regression in this test, offset partly by passes elsewhere that kept the hard-mode
+  total even. A 60-step chained calculation was right in 5 of 5 runs for both. Asked for a 300-item list, v1.5.0's
+  reasoning looped in 2 of 5 runs against 1 of 5, and one v1.5.0 run stopped at 289 of the 300 items; no run in either
+  release looped in the visible answer. With `TUNING=v1.1-exact` at temperature 0, all 5 test prompts came back
+  byte-identical between the two releases, and `PROFILE=exact` was identical on all 5 as well.
 - **v1.4.0 against v1.3.0 in the same session** (details in [bench/quality-20261130](bench/quality-20261130/QUALITY.md)):
   tool-eval-bench 86 for both (179 against 178 of 208 points, hard mode 55 of 70 each). A 60-step chained
   calculation was right in 5 of 5 runs for both. Asked for a 300-item list, v1.4.0's reasoning looped in 2 of 5 runs

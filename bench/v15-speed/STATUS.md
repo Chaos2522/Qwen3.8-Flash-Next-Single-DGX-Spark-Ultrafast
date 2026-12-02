@@ -22,13 +22,18 @@ Branch: `goal/v15-speed-20261130`
 |---|---:|---:|
 | tool-eval-bench, default profile, hard mode, seed 42 | 86 (179/208, hard 55/70) | **88** (183/208, hard 54/70) |
 | tool-eval-bench, throughput profile, 3 trials | 86 | **88** |
+| Default-profile safety warnings, one run | 2 | 4 |
+| Throughput hard-mode points, 3 trials | 55 of 70 | 55 of 70 |
+| Throughput safety-warning instances, 3 trials | 6 | 10 |
 | 60-step chained calculation, correct of 5 | 5 | 5 |
 | 300-item list, runs that looped | 1, reasoning only | 2, reasoning only |
 | Lossless at temperature 0, 5 prompts (`v1.1-exact` and `exact`) | reference | 5 of 5 byte-identical |
 | 4 requests, temperature 0, total | 294.5 | **316.0** tok/s |
 | 8 mixed requests, throughput profile | **303.5** | 297.9 tok/s |
 
-Nothing was dropped: every kept patch passed every quality check. The release documents are
+Nothing was dropped. The required aggregate hard-mode and lossless checks passed, but the release audit found
+increased tool-eval safety warnings on v34, especially TC-92 in the throughput profile. That regression is now
+documented in the release notes instead of being hidden by the aggregate score. The release documents are
 [RELEASE-NOTES-v1.5.0.md](../../RELEASE-NOTES-v1.5.0.md) and the README's v1.4.0 against v1.5.0 tables.
 
 ## Current best on the built image (`d474b74d-v34`, medians of 2 seeds x 2 repeats)
@@ -210,3 +215,4 @@ T141 (v34), so they measure the accumulated Patch 0024, 0026 and 0027 gains dire
 | 2026-12-01 9:05 PM | T155: Exact profile, lossless and speed | v34 and v1.4.0 byte-identical on 5 of 5 prompts at temperature 0. Speed, medians of 3: prose T0 45.1 to 43.3, code T0 49.7 to 48.7, image T0 49.3 to 46.9, sampled prose 50.8 to 53.3, code 41.6 to 40.7, image 42.6 to 44.2, 4 requests 99.1 to 96.3 and 77.2 to 79.4 tok/s. | **PASS** | Greedy 2% to 5% lower and sampled 3% to 5% higher, both inside the three-run spread. Run `/home/plogan/experiments/v15-speed/t155.ZSd4vmMC/`. |
 | 2026-12-01 10:40 PM | T157: Interleaved `bench/bench.py` A/B, 6 rounds per release, fresh start each round | Medians v1.4.0 to v34: prose T0 144.8 to 146.9 (+1.5%), code T0 162.5 to 166.0 (+2.2%), image T0 122.3 to 123.6 (+1.0%), 4 requests T0 294.5 to 316.0 (+7.3%), prose T1 114.3 to 124.3 (+8.7%), code T1 124.6 to 126.4 (+1.5%), image T1 91.1 to 92.3 (+1.4%), 4 requests T1 214.7 to 212.2 (-1.1%). | **PASS** | The 4-request temperature 0 total is above the 296 tok/s floor. Run `/home/plogan/experiments/v15-speed/t154.kDdFwAjy/`. |
 | 2026-12-01 11:20 PM | T158: 8-request throughput profile, 6 rounds per release | v1.4.0 303.5 against v34 297.9 tok/s total (ranges 273.7 to 315.4 and 276.8 to 312.7), no request or log errors. Minimum `MemAvailable` 15.5 GiB live. | **PASS** | 1.8% lower, inside the spread, so reported as unchanged. Runs `/home/plogan/experiments/v15-speed/t153.qXXxq4br/` and `t153.FcfC7ZQ6/`. |
+| 2026-12-02 6:08 AM | T159: Release documentation audit of the existing tool-eval evidence | Default profile: safety warnings 2 on v1.4.0 against 4 on v34. Throughput profile over 3 trials: hard-mode points 55 of 70 for both, safety-warning instances 6 against 10, and TC-92 tenant isolation failed in all 3 v34 trials after passing in all 3 v1.4.0 trials. | **DOCUMENTED** | No new GPU run. README, release notes, quality chart, chart alt text and the announcement image were corrected so this safety regression is explicit. Raw reports under `/home/plogan/experiments/v15-speed/t150.9a2HI8Rb/` and `t153.9vYT8to0/`. |

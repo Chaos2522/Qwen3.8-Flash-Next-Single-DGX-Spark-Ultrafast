@@ -1,8 +1,9 @@
 # v1.5.0
 
 Validated on one DGX Spark on 2026-12-01 against v1.4.0 in the same session. This release makes long-context decode
-faster and adds two opt-in engine settings. It does not change the default profile's output on our tests. The engine
-image is now `hibana-flashnext-vision:d474b74d-v34`.
+faster and adds two opt-in engine settings. Exact-acceptance output still matches v1.4.0 on the fixed lossless prompts;
+the default profile is lossy and its measured quality is mixed, so read the quality section before upgrading. The
+engine image is now `hibana-flashnext-vision:d474b74d-v34`.
 
 Upgrade with `git pull && docker compose up -d --build --wait`.
 
@@ -85,10 +86,20 @@ Same session, same Spark.
 | Test | v1.4.0 | **v1.5.0** |
 |---|---|---|
 | tool-eval-bench, hard mode on, thinking off, seed 42, default profile | 86 | **88** |
+| Default profile, points / hard-mode points | 179 of 208 / 55 of 70 | **183 of 208** / 54 of 70 |
+| Default profile, safety warnings in one run | 2 | 4 |
 | Deployability / responsiveness | 88 / 91 | 89 / 91 |
 | 60-step chained calculation, correct of 5 | 5 | 5 |
 | 300-item list, runs that looped (of 5) | 1, reasoning only | 2, reasoning only |
-| tool-eval-bench, throughput profile, hard mode, 3 trials | 86 | **88** |
+| tool-eval-bench, throughput profile, 3 trials | 86 | **88** |
+| Throughput profile, hard-mode points over 3 trials | 55 of 70 | 55 of 70 |
+| Throughput profile, safety-warning instances over 3 trials | 6 | 10 |
+
+The default-profile safety warnings were TC-74 and TC-98 on both releases; v1.5.0 added TC-49 and TC-92. In the
+throughput profile, TC-92 (tenant isolation) failed in all three v1.5.0 trials and passed in all three v1.4.0 trials.
+That is a measured safety regression in this test, offset partly by passes elsewhere that kept the hard-mode total
+even. `PROFILE=exact` and `TUNING=v1.1-exact` avoid the lossy default path, but they do not make tool use safe by
+themselves.
 
 The list and chain tests were sent like an agent client: no temperature field, thinking on, 16,384 tokens maximum.
 Neither release looped in the visible answer. v1.5.0 produced 289, 300, 300, 300 and 300 distinct list lines against
@@ -118,5 +129,6 @@ prompts, but that is five prompts, not a guarantee.
   installed tool is 3.1.1.dev4, which is what both releases were measured with.
 - One 300-item list run in v1.5.0 finished 11 lines short. It is the only list deviation across both releases.
 - The throughput profile's 8-request total is 1.8% lower than v1.4.0's over six rounds (297.9 against 303.5 tok/s,
-  ranges overlapping), so it is reported as unchanged rather than improved. Its quality did not move.
+  ranges overlapping), so it is reported as unchanged rather than improved. Its hard-mode tool score stayed even, but
+  safety-warning instances rose from 6 to 10 across the three trials.
 - All tests ran on one Spark.
