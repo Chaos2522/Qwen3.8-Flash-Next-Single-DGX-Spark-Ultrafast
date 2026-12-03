@@ -440,6 +440,9 @@ throughput gains are untested for the three-client workload in #38.
 
 ## Quality and limits
 
+[Exact-profile benchmark results](docs/exact-profile-results.md) summarize the public v1.5.0 rerun of
+Damian Strobel’s suite and how it compares with his original fast and TensorFold runs.
+
 The default fast mode uses relaxed acceptance. It scored about seven points lower than exact acceptance on the
 hard long-context pentest suite with the same 3-bit experts. Use `PROFILE=exact` for full accuracy with NVFP4
 experts and exact acceptance.
