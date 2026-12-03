@@ -234,14 +234,15 @@ For `POST /v1/chat/completions`:
 | Request setting | Effect |
 | --- | --- |
 | `max_tokens`, `max_completion_tokens`, `sampling_params.max_new_tokens` | Caps total generated tokens, including reasoning and answer. The first non-null setting in this order wins. With the guard enabled and an output cap of at least 64, the default thinking budget is 75% of that cap, with a 32-token minimum and 24,576-token ceiling. The guard can wait for a boundary, up to 48 tokens, within the output cap. |
-| `thinking_budget` | HTTP 400 at the top level, in `chat_template_kwargs`, or in `sampling_params`. Use the total output cap above. |
-| `reasoning_effort` | Adjusts template instructions. `low` asks for brief reasoning, `medium` uses the model template's ordinary instructions, and `high`, `xhigh`, and `max` select `xhigh` for more careful reasoning. Effort does not set a token cap. |
+| `thinking_budget` | Nonnegative reasoning-token cap for an open Qwen thinking block. The server selects the closing token at the cap, within the total output limit. The top-level field takes precedence over `chat_template_kwargs.thinking_budget`. Invalid values and placement inside `sampling_params` return HTTP 400. If omitted, the profile's guard settings apply. |
+| `reasoning_effort` | Adjusts template instructions. `low` asks for brief reasoning, `medium` uses the model template's ordinary instructions, and `high`, `xhigh`, and `max` select `xhigh` for more careful reasoning. Effort changes template instructions only. |
 | `chat_template_kwargs.reasoning_effort` | Passes the value directly to the model template and takes precedence over the top-level effort. |
 | `chat_template_kwargs.enable_thinking` | Set to `false` to start generation outside the thinking block. |
 
 `POST /v1/messages` uses `max_tokens`, honors `thinking.type` as the thinking switch, and accepts
-`output_config.effort` for template instructions. The legacy Anthropic `thinking.budget_tokens` value
-does not set a token cap. `POST /v1/responses` returns HTTP 404.
+`output_config.effort` for template instructions. A top-level `thinking_budget` takes precedence over
+`thinking.budget_tokens` when `thinking.type` is `enabled`, followed by `chat_template_kwargs.thinking_budget`.
+`POST /v1/responses` returns HTTP 404.
 
 When the think guard ends a visible repetition loop, OpenAI-compatible streaming and non-streaming responses
 report `finish_reason: "repetition"`. The Messages API reports `stop_reason: "repetition"`. Both are Hibana

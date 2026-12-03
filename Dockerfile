@@ -154,7 +154,7 @@ RUN git apply /opt/patches/0029-think-close-line-state.patch \
 RUN git apply /opt/patches/0030-think-guard-replays.patch \
     && .venv/bin/python /opt/patches/test_0030_think_guard.py
 
-# 0031: reject the unsupported thinking_budget request field.
+# 0031: enforce explicit reasoning budgets and reject invalid values.
 RUN git apply /opt/patches/0031-reject-thinking-budget.patch \
     && .venv/bin/python /opt/patches/test_0031_thinking_budget.py
 
