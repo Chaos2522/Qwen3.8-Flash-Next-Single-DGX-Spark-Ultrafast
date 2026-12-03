@@ -264,9 +264,10 @@ Set `HIBANA_REPORT_REPETITION_STOP=1` to receive Hibana's `repetition` reason in
 and non-streaming responses and in the Messages API. A guard that closes only the thinking block lets
 generation continue. The final reason describes how the answer itself ended.
 
-The guard checks copied spans against the input and distinguishes shared-prefix lines with different text from identical-line loops. In thinking,
-the long low-novelty detector starts at 512 tokens and repetition checks can allow a contiguous restatement
-of the prompt. Thinking repetition thresholds and that minimum scale from 1× at an 8,192-token output limit to
+The guard checks copied spans against the input and distinguishes shared-prefix lines with different text
+from identical-line loops. Both long thinking detectors discount prompt n-grams that recur in separated
+passages. Contiguous repetition can still trigger when the copy grows beyond its source. The long
+low-novelty detector starts at 512 thinking tokens. Thinking repetition thresholds and that minimum scale from 1× at an 8,192-token output limit to
 2× at 24,576 tokens. The total output cap and thinking budget still apply. These changes apply when
 `HIBANA_THINK_GUARD=1` and speculative decoding runs.
 
