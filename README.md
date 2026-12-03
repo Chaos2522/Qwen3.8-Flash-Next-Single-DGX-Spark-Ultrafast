@@ -250,6 +250,15 @@ Effort adjusts the template only. `low` asks for brief reasoning, `medium` uses 
 `high`, `xhigh`, and `max` map to `xhigh`. Unrecognized top-level effort values leave the template default.
 `POST /v1/responses` returns HTTP 404.
 
+Set `HIBANA_OMIT_REASONING=1` to omit `reasoning_content` in Chat Completions and `thinking` blocks in
+Messages, including streams. By default those fields are returned. With omission enabled, the model still
+reasons, the tokens still count toward usage, and visible text and tool calls are returned as usual.
+Raw generation endpoints return unstructured output and fall outside this setting.
+
+Reasoning is not a safe place for secrets. The model can quote sensitive prompt text in reasoning, visible
+answers, or tool arguments. Keep secrets out of prompts and scope tool access separately.
+[Issue #36 diagnosis](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/36#issuecomment-7362403208)
+
 When the think guard ends a visible repetition loop, the finish reason defaults to `stop`.
 Set `HIBANA_REPORT_REPETITION_STOP=1` to receive Hibana's `repetition` reason in OpenAI-compatible streaming
 and non-streaming responses and in the Messages API. A guard that closes only the thinking block lets
@@ -414,7 +423,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-cloud-close-v2` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-cloud-close-v3` | Engine image tag |
 
 ## Quality and limits
 

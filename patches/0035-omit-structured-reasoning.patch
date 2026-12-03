@@ -1,0 +1,50 @@
+diff --git a/hibana/api/server.py b/hibana/api/server.py
+index b3a96bd..bcad201 100644
+--- a/hibana/api/server.py
++++ b/hibana/api/server.py
+@@ -121,6 +121,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+     MODEL_ID = describe.get("model_path", targets.DEFAULT_TARGET.model_id)  # the served checkpoint id, reported as the model name
+     markers = media.Markers(tok, vision) if vision is not None else None
+     sampling_defaults = _configured_sampling_defaults()
++    omit_reasoning = os.environ.get("HIBANA_OMIT_REASONING") == "1"
+
+     def _sample(body: dict, max_default: int = 512, *, chat: bool = False):
+         # Both chat APIs use the checkpoint defaults. Raw completion routes historically default to greedy.
+@@ -324,7 +325,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+                 _, calls = parse_tool_calls(buffered_tool, tools)
+                 if calls:
+                     reason = "tool_calls"
+-            yield r_delta, c_delta, calls, finished, reason, len(out)
++            yield "" if omit_reasoning else r_delta, c_delta, calls, finished, reason, len(out)
+             if finished:
+                 return
+
+@@ -578,7 +579,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+         out, text, reason = await _collect(ticket, Detokenizer(tok, stop), http)
+         reasoning, content, calls = _split_chat(text, _think_marks(tok, out), in_reasoning, tools)
+         message: dict[str, Any] = {"role": "assistant", "content": content if content or not calls else None}
+-        if reasoning:
++        if reasoning and not omit_reasoning:
+             message["reasoning_content"] = reasoning
+         if calls:
+             message["tool_calls"] = calls
+@@ -619,8 +620,9 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+             reasoning, content, calls = _split_chat(text, _think_marks(tok, out), in_reasoning, tools)
+             message: dict[str, Any] = {"role": "assistant", "content": content if content or not calls else None}
+             if reasoning:
+-                message["reasoning_content"] = reasoning
+                 reasoning_total += len(tok.encode(reasoning))
++                if not omit_reasoning:
++                    message["reasoning_content"] = reasoning
+             if calls:
+                 message["tool_calls"] = calls
+                 reason = "tool_calls"
+@@ -744,7 +746,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+         reasoning, content, calls = _split_chat(text, _think_marks(tok, out), in_reasoning, tools)
+         stop_reason, stop_sequence = messages_api.stop_reason("tool_calls" if calls else reason, detok.stop_hit)
+         return {"id": mid, "type": "message", "role": "assistant", "model": model,
+-                "content": messages_api.content_blocks(reasoning, content, calls),
++                "content": messages_api.content_blocks("" if omit_reasoning else reasoning, content, calls),
+                 "stop_reason": stop_reason, "stop_sequence": stop_sequence, "usage": usage(len(out))}
+
+     def _messages_stopped(body: dict, model: str, text: str):

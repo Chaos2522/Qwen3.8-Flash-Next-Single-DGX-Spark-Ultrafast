@@ -110,3 +110,70 @@ def test_responses_api_is_unavailable():
     response, engine, _ = post(body(thinking_budget=12), path="/v1/responses")
     assert response.status_code == 404
     engine.submit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", [CHAT, MESSAGES])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("setting", [None, "0", "1"])
+def test_reasoning_omission_is_opt_in(path, stream, setting, monkeypatch):
+    if setting is None:
+        monkeypatch.delenv("HIBANA_OMIT_REASONING", raising=False)
+    else:
+        monkeypatch.setenv("HIBANA_OMIT_REASONING", setting)
+    canary = "internal-canary"
+    answer = "public answer"
+    output = f"{canary}</think>{answer}"
+    response, engine, template = post(body(stream=stream, thinking_budget=32), output=output, path=path)
+    assert response.status_code == 200, response.text
+    assert engine.submit.await_args.args[1].thinking_budget == 32
+    assert template.render.call_args.kwargs["enable_thinking"] is True
+    if stream:
+        import json
+
+        frames = [
+            json.loads(line.removeprefix("data: "))
+            for line in response.text.splitlines()
+            if line.startswith("data: ") and line != "data: [DONE]"
+        ]
+        if path == CHAT:
+            deltas = [frame["choices"][0]["delta"] for frame in frames]
+            assert "".join(delta.get("content", "") for delta in deltas) == answer
+            assert frames[-1]["choices"][0]["finish_reason"] == "stop"
+            thought = "".join(delta.get("reasoning_content", "") for delta in deltas)
+        else:
+            assert frames[-1]["type"] == "message_stop"
+            assert frames[-2]["delta"]["stop_reason"] == "end_turn"
+            deltas = [frame["delta"] for frame in frames if frame["type"] == "content_block_delta"]
+            assert "".join(delta.get("text", "") for delta in deltas) == answer
+            thought = "".join(delta.get("thinking", "") for delta in deltas)
+            if setting == "1":
+                assert not any(frame.get("content_block", {}).get("type") == "thinking" for frame in frames)
+    elif path == CHAT:
+        data = response.json()
+        choice = data["choices"][0]
+        assert choice["message"]["content"] == answer and choice["finish_reason"] == "stop"
+        assert data["usage"]["reasoning_tokens"] == len(encode(canary))
+        thought = choice["message"].get("reasoning_content", "")
+    else:
+        data = response.json()
+        assert data["stop_reason"] == "end_turn"
+        assert data["usage"]["output_tokens"] == len(encode(output))
+        assert [block["text"] for block in data["content"] if block["type"] == "text"] == [answer]
+        thought = "".join(block["thinking"] for block in data["content"] if block["type"] == "thinking")
+    assert thought == ("" if setting == "1" else canary)
+    if setting == "1":
+        assert canary not in response.text
+        assert "reasoning_content" not in response.text
+
+
+def test_omit_reasoning_from_all_chat_choices(monkeypatch):
+    from tests.unit.test_chat_choices import engine_answering, post as post_choices
+
+    monkeypatch.setenv("HIBANA_OMIT_REASONING", "1")
+    engine, _ = engine_answering(["x", "first thought</think>one", "second thought</think>two"])
+    response = post_choices(engine, body(n=2))
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert [choice["message"]["content"] for choice in data["choices"]] == ["one", "two"]
+    assert "thought" not in response.text and "reasoning_content" not in response.text
+    assert data["usage"]["reasoning_tokens"] == len(encode("first thoughtsecond thought"))

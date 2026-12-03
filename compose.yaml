@@ -4,7 +4,7 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:v15-cloud-close-v2}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:v15-cloud-close-v3}
   build:
     context: .
     args:
@@ -85,6 +85,7 @@ services:
       HIBANA_MOE_PAIR_BF16_ROWS: ${HIBANA_MOE_PAIR_BF16_ROWS:-}
       HIBANA_W3_FLASHNEXT_TRUNK_SPLIT: ${HIBANA_W3_FLASHNEXT_TRUNK_SPLIT:-}
       HIBANA_FORCED_TOOL_THINKING_BUDGET: ${HIBANA_FORCED_TOOL_THINKING_BUDGET:-}
+      HIBANA_OMIT_REASONING: ${HIBANA_OMIT_REASONING:-0}
       HIBANA_REPORT_REPETITION_STOP: ${HIBANA_REPORT_REPETITION_STOP:-0}
       HIBANA_THINK_GUARD: ${HIBANA_THINK_GUARD:-}
       HIBANA_TG_LONG_HARD_ENABLED: ${HIBANA_TG_LONG_HARD_ENABLED:-}

@@ -11,7 +11,7 @@ import retest
 from spark_runner import Kit, handle_termination
 
 
-IMAGE = "hibana-flashnext-vision:v15-cloud-close-v2"
+IMAGE = "hibana-flashnext-vision:v15-cloud-close-v3"
 EXPECTED = "4–10 hours on a Spark with cached images and weights; cold builds can take longer"
 RUNS = (
     ("40", "issue40-moe1024", ("--moe-pair-rows", "1024", "--ttft-561"),
