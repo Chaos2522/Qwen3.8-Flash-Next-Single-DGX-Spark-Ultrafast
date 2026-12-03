@@ -151,8 +151,7 @@ RUN git apply /opt/patches/0029-think-close-line-state.patch \
     && .venv/bin/python /opt/patches/test_0029_think_close.py
 
 # 0030: keep structured copies intact and expose visible repetition stops.
-RUN git apply /opt/patches/0030-think-guard-replays.patch \
-    && .venv/bin/python /opt/patches/test_0030_think_guard.py
+RUN git apply /opt/patches/0030-think-guard-replays.patch
 
 # 0031: enforce explicit reasoning budgets and reject invalid values.
 RUN git apply /opt/patches/0031-reject-thinking-budget.patch \
@@ -161,6 +160,10 @@ RUN git apply /opt/patches/0031-reject-thinking-budget.patch \
 # 0032: restore the Flash-Next model's 1024-row pair precision and overlap cutoff.
 RUN git apply /opt/patches/0032-moe-pair-rounding.patch \
     && .venv/bin/python /opt/patches/test_0032_moe_pair_rounding.py
+
+# 0033: discount separated prompt echoes while keeping contiguous loops eligible.
+RUN git apply /opt/patches/0033-think-prompt-echoes.patch \
+    && .venv/bin/python /opt/patches/test_0030_think_guard.py
 
 ARG V15_W3_SPLIT_VARIANT=0
 ARG V15_FORCED_TOOL_BUDGET_VARIANT=0
