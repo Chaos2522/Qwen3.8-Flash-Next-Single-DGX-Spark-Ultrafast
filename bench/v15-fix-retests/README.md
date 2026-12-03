@@ -5,7 +5,26 @@ Run on a reserved Spark with the gateway and other GPU workloads paused, a popul
 port. Each runner stops when system `MemAvailable` falls below 12 GiB and saves the lowest observed value.
 Results directories must be fresh. Stopped containers, build images and logs remain available for inspection.
 
-For #24, #33 and #40, build the v1.5 candidate image beforehand. The scripts default to the recipe's v37 image.
+The combined runner builds the v1.5 decisions image and uses it for both MoE settings. From the recipe root on the Spark:
+
+```sh
+tools/v15_spark_run.sh --out ./results/v15-decisions
+```
+
+Add `--dry-run` to print the plan. The combined run takes an estimated 4–10 hours with cached images and weights.
+It records the running `hibana-flashnext` image ID, Compose stack and llama-swap state, pauses serving and builds
+once using Docker's existing cache. It runs #40 twice, at 1024 and then 256, followed by #24 and #33. Each #40 arm
+confirms the effective cutoff and measures engine TTFT for the same uncached 561-token prompt. On completion or
+benchmark failure the runner stops its test containers, restores the original service and verifies a chat response
+from the recorded image. It writes `summary.md` and JSON receipts, including partial results on abort.
+
+Use `--serving-container` and `--restore-model` if the serving names differ. The default llama-swap check uses
+`qwen3.8-flash-next-hibana-fast` on loopback port 30002. For a standalone container, set `--gateway-unit ''`
+and supply `--restore-url` if it serves on a port other than 8888. Start with the service running so the
+runner can record and verify what it restores.
+
+When running #24, #33 or #40 individually, build the candidate image beforehand. The scripts default to
+`hibana-flashnext-vision:v15-decisions`.
 Set `--image` to select another local build. `--hf-cache`, `--data-dir` and `--port` override the normal Spark
 paths and port 18889. The optional `--dry-run` records the plan without starting a server.
 
@@ -25,8 +44,9 @@ paths and port 18889. The optional `--dry-run` records the plan without starting
   for the reported effort inversion and retain per-turn usage, calls and finish reasons.
 - **#40** uses tool-eval-bench `3.1.1.dev4+ga53ff61de` and the same fast, no-thinking, seed-42 setup as the prior
   paired comparison. It makes five trials per named scenario and three separate full 104-scenario runs.
-  Use `--moe-pair-rows 1024` with the corresponding variant image and a fresh output directory for a paired
-  comparison. Use the full suites to compare warnings, since the isolated trial histories differ.
+  Use `--moe-pair-rows 1024` and `--moe-pair-rows 256` on the same image with separate output directories for
+  a paired comparison. Add `--ttft-561` to collect engine TTFT for an uncached prompt. Use the full suites to
+  compare warnings, since the isolated trial histories differ.
 - **#25** carries over the Hibana draft's historical build scan and patch-0004 bisect. It uses the five-scenario
   warm sequence by default and saves trial scores and the first failing build or patch group. The exact
   reporter binary is `3.1.1.dev5+g3dde22497`. To use the publicly available diagnosis build instead, add

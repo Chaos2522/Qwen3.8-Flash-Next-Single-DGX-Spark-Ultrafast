@@ -244,11 +244,10 @@ For `POST /v1/chat/completions`:
 `thinking.budget_tokens` when `thinking.type` is `enabled`, followed by `chat_template_kwargs.thinking_budget`.
 `POST /v1/responses` returns HTTP 404.
 
-When the think guard ends a visible repetition loop, OpenAI-compatible streaming and non-streaming responses
-report `finish_reason: "repetition"`. The Messages API reports `stop_reason: "repetition"`. Both are Hibana
-extensions. Set `HIBANA_REPORT_REPETITION_STOP=0` for clients that require the previous `stop` value.
-A guard that closes only the thinking block lets generation continue. The final reason describes how
-the answer itself ended.
+When the think guard ends a visible repetition loop, the finish reason defaults to `stop`.
+Set `HIBANA_REPORT_REPETITION_STOP=1` to receive Hibana's `repetition` reason in OpenAI-compatible streaming
+and non-streaming responses and in the Messages API. A guard that closes only the thinking block lets
+generation continue. The final reason describes how the answer itself ended.
 
 The guard checks copied spans against the input and distinguishes shared-prefix lines with different text from identical-line loops. In thinking,
 the long low-novelty detector starts at 512 tokens and repetition checks can allow a contiguous restatement
@@ -383,6 +382,7 @@ Put overrides in `.env` (see `.env.example`).
 | `SMOOTH_STREAMING` | `0` | `1` makes a scheduler step yield after one prefill chunk while exactly one request decodes and one prefills. Halves the longest visible pause in a mixed load; solo decode is unchanged |
 | `SPEC_STEP_COST` | profile value | Draft-step cost the adaptive depth policy charges per extra draft position. Higher values draft fewer positions. At 48K the effect depends on the text produced, so measure your own traffic before changing it |
 | `HIBANA_THINK_GUARD` | profile's | `1` enables the repetition guard, `0` disables it. Fast v1.1 tuning enables it |
+| `HIBANA_MOE_PAIR_BF16_ROWS` | `1024` | Flash-Next switches to BF16 expert pairs and disables shared-expert overlap at this row count. Set `256` to reproduce patch 0023's model-layer behavior. The W3 wide kernel dispatches at 256 rows with either setting. |
 | `HIBANA_TG_LONG_VIS_K` / `HIBANA_TG_LONG_VIS_HARD_K` / `HIBANA_TG_LONG_VIS_NOV_MAX` | `8` / `12` / `0.30` | Visible-text repetition counts and novelty threshold. Compose also forwards the other `HIBANA_TG_*` settings listed in `compose.yaml` |
 | `HIBANA_TG_LONG_VIS_N` | `64` | Visible-text long pattern width in tokens. Longer patterns help distinguish links that share a URL prefix |
 | `HIBANA_TG_SHORT_VIS_K` / `HIBANA_TG_SHORT_VIS_WIN` | `7` / `256` | Repeated short pattern count and token window for the visible-text novelty check |
@@ -408,9 +408,14 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v38` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-decisions` | Engine image tag |
 
 ## Quality and limits
+
+The default fast mode uses relaxed acceptance. It scored about seven points lower than exact acceptance on the
+hard long-context pentest suite with the same 3-bit experts. Use `PROFILE=exact` for full accuracy with NVFP4
+experts and exact acceptance.
+[Benchmark details](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/39#issuecomment-7363861525)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/quality-chart-dark.png">

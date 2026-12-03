@@ -11,8 +11,9 @@ from hibana.kernels import w3_moe
 from hibana.model.flashnext import moe
 
 
-for env, expected in (({}, [False, True, True, True, True]),
-                      ({"HIBANA_MOE_PAIR_BF16_ROWS": "1024"}, [False, False, False, False, True])):
+for env, expected in (({}, [False, False, False, False, True]),
+                      ({"HIBANA_MOE_PAIR_BF16_ROWS": ""}, [False, False, False, False, True]),
+                      ({"HIBANA_MOE_PAIR_BF16_ROWS": "256"}, [False, True, True, True, True])):
     choices, overlaps = [], []
 
     def record_pairs(experts, x, ids, weights, *, pairs, pairs_bf16):
@@ -47,4 +48,4 @@ for env, expected in (({}, [False, True, True, True, True]),
     assert len(overlaps) == expected.count(False)
     assert w3_moe.WIDE_ROWS == 256
 
-print("MoE pair rounding variant: ok")
+print("0032-moe-pair-rounding: ok")

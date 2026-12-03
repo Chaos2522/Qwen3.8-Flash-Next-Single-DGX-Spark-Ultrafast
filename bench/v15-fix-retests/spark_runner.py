@@ -18,6 +18,10 @@ class MemoryFloor(RuntimeError):
     """The shared memory floor was crossed during the run."""
 
 
+class ServerCleanupError(RuntimeError):
+    """An owned benchmark container could not be stopped."""
+
+
 class Kit:
     def __init__(self, args):
         self.args = args
@@ -143,7 +147,7 @@ def server(kit, image, label, volumes, *, extra_env=None):
         with socket.socket() as check:
             check.bind(("127.0.0.1", args.port))
         kit.saved(f"{label}/config.json", {"image": image, "profile": args.profile, "tuning": args.tuning,
-                                         "environment": env})
+                                         "environment": env, "container": name})
     try:
         kit.run("docker", "create", "--name", name, "--pull", "never", "--init", "--gpus", "all",
                 "--network", "host", "--ipc", "host", "--ulimit", "memlock=-1", "--ulimit", "stack=67108864",
@@ -163,19 +167,37 @@ def server(kit, image, label, volumes, *, extra_env=None):
                     time.sleep(0.25)
             else:
                 raise TimeoutError("test server did not become ready")
-        yield
+        yield name
     finally:
         if not kit.dry:
-            if kit.low_kib is not None and kit.low_kib < FLOOR_KIB:
-                subprocess.run(["docker", "kill", name], capture_output=True, timeout=15, check=False)
-            else:
-                try:
-                    kit.run("docker", "stop", "--time", "10", name, timeout=20, check=False)
-                except MemoryFloor:
-                    subprocess.run(["docker", "kill", name], capture_output=True, timeout=15, check=False)
-                    raise
-            with (capture / "server.log").open("wb") as log:
-                subprocess.run(["docker", "logs", name], stdout=log, stderr=subprocess.STDOUT, timeout=15, check=False)
+            try:
+                stop_server(kit, name)
+            finally:
+                with (capture / "server.log").open("wb") as log:
+                    try:
+                        subprocess.run(["docker", "logs", name], stdout=log, stderr=subprocess.STDOUT,
+                                       timeout=15, check=False)
+                    except (OSError, subprocess.SubprocessError) as error:
+                        kit.note(f"Could not collect {name} logs: {error}")
+
+
+def stop_server(kit, name):
+    def running():
+        query = subprocess.run(["docker", "inspect", "--format", "{{.State.Running}}", name],
+                               capture_output=True, text=True, timeout=10, check=False)
+        if query.returncode and "No such" not in query.stderr:
+            raise ServerCleanupError(query.stderr.strip())
+        return query.stdout.strip() == "true"
+
+    if not running():
+        return
+    try:
+        kit.run("docker", "stop", "--time", "10", name, timeout=20, check=False)
+    finally:
+        if running():
+            subprocess.run(["docker", "kill", name], capture_output=True, timeout=15, check=False)
+        if running():
+            raise ServerCleanupError(f"owned test server {name} is still running")
 
 
 def handle_termination():

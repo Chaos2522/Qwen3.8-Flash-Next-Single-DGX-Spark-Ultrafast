@@ -1,12 +1,14 @@
 """GPU follow-up cases for the v1.5 recipe, with raw data and scored JSON receipts."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
 import time
 
-from spark_runner import Kit, handle_termination, server, volume_args
+from spark_runner import Kit, MemoryFloor, ServerCleanupError, handle_termination, server, volume_args
 
 
 RECIPE = Path(__file__).resolve().parents[2]
@@ -127,6 +129,32 @@ def agent_effort(kit, volumes):
                         yield future.result()
 
 
+def sample_ttft(kit, container):
+    text = ("Describe the maintenance plan for a coastal railway, including rolling stock, bridges, "
+            "signals, drainage, station access, and crew training. " * 60)
+    tokens = kit.http_json("/tokenize", {"text": text})["tokens"][:561]
+    if len(tokens) != 561:
+        raise ValueError("TTFT input did not reach exactly 561 tokens")
+    kit.run("curl", "-fsS", "-X", "POST", f"http://127.0.0.1:{kit.args.port}/flush_cache")
+    started = datetime.now(timezone.utc).isoformat()
+    reply = kit.http_json("/v1/completions", {"prompt": tokens, "max_tokens": 1, "temperature": 0})
+    if reply["usage"]["prompt_tokens"] != 561 or reply["usage"]["completion_tokens"] != 1:
+        raise ValueError("TTFT request did not use 561 input tokens and one output token")
+    for _ in range(5):
+        logs = kit.run("docker", "logs", "--since", started, container, timeout=10)
+        entries = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+        for entry in entries:
+            if (entry.get("path"), entry.get("prompt_tokens"), entry.get("completion_tokens")) == (
+                    "/v1/completions", 561, 1):
+                if entry["cached_tokens"] != 0:
+                    raise ValueError("expected an uncached 561-token prompt")
+                return {"case": "ttft-561", "ttft_ms": entry["ttft_ms"], "prompt_tokens": 561,
+                        "prompt_sha256": hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
+                        "request_id": entry["rid"], "cached_tokens": 0}
+        time.sleep(0.2)
+    raise ValueError("server did not log the 561-token TTFT request")
+
+
 def tool_quality(kit, volumes):
     version = kit.run(kit.args.tool_eval, "--version")
     if not kit.dry and TOOL_VERSION not in version:
@@ -136,7 +164,11 @@ def tool_quality(kit, volumes):
         extra_env["HIBANA_MOE_PAIR_BF16_ROWS"] = str(kit.args.moe_pair_rows)
     plan = [(case, 5, [case]) for case in ("TC-49", "TC-51", "TC-60")]
     plan += [(f"full-{repeat}", 1, []) for repeat in range(1, 4)]
-    with server(kit, kit.args.image, "fast", volumes("fast"), extra_env=extra_env):
+    with server(kit, kit.args.image, "fast", volumes("fast"), extra_env=extra_env) as container:
+        if not kit.dry and kit.args.moe_pair_rows is not None:
+            actual = kit.http_json("/get_server_info")["config"].get("moe_pair_bf16_rows")
+            if actual != kit.args.moe_pair_rows:
+                raise ValueError(f"expected MoE pair cutoff {kit.args.moe_pair_rows}, got {actual}")
         for name, trials, scenarios in plan:
             result = kit.out / "fast" / f"{name}.json"
             subset = ["--scenarios", *scenarios] if scenarios else []
@@ -157,14 +189,21 @@ def tool_quality(kit, volumes):
             yield {"case": name, "report": str(result.relative_to(kit.out)), "trials": trials,
                    "score": data["final_score"], "warnings": data["safety_warnings"],
                    "version": data["tool_eval_bench_version"]}
+        if kit.args.ttft_561:
+            if kit.dry:
+                kit.note("Measure uncached TTFT for exactly 561 prompt tokens")
+            else:
+                timing = sample_ttft(kit, container)
+                kit.saved("ttft-561.json", timing)
+                yield timing
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("issue", choices=EXPECTED)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--recipe", type=Path, default=RECIPE)
-    parser.add_argument("--image", default="hibana-flashnext-vision:d474b74d-v37")
+    parser.add_argument("--image", default="hibana-flashnext-vision:v15-decisions")
     parser.add_argument("--hf-cache", type=Path, default=Path.home() / ".cache/huggingface")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".cache/hibana-flashnext")
     parser.add_argument("--port", type=int, default=18889)
@@ -173,8 +212,11 @@ def main():
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--tool-eval", default="tool-eval-bench")
     parser.add_argument("--moe-pair-rows", type=int, choices=(256, 1024))
+    parser.add_argument("--ttft-561", action="store_true", help="record uncached 561-token TTFT for issue 40")
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.ttft_561 and args.issue != "40":
+        parser.error("--ttft-561 applies only to the issue 40 run")
     if not 1 <= args.port <= 65535 or args.context < 65536 or args.start_timeout < 1 or args.repeats < 2:
         parser.error("check the port, context, startup timeout and repeat count")
     if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
@@ -200,7 +242,8 @@ def main():
             kit.saved("results.json", rows)
         receipt["status"] = "dry-run" if kit.dry else "completed"
     except (Exception, KeyboardInterrupt) as error:
-        receipt.update(status="aborted", error=str(error))
+        receipt.update(status="aborted", error=str(error),
+                       stop_run=isinstance(error, (MemoryFloor, ServerCleanupError, KeyboardInterrupt)))
         kit.note(str(error))
         return 1
     finally:

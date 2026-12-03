@@ -27,7 +27,7 @@ index c039202..b475825 100644
  from hibana.cache.request_state import RequestState
  
  
-+_REPORT_REPETITION_STOP = os.environ.get("HIBANA_REPORT_REPETITION_STOP", "1") != "0"
++_REPORT_REPETITION_STOP = os.environ.get("HIBANA_REPORT_REPETITION_STOP") == "1"
 +
 +
  class State(str, Enum):

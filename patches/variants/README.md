@@ -5,7 +5,6 @@ select only the variant named in the command.
 
 | Issue | Build command from the recipe root | Runtime selection |
 | --- | --- | --- |
-| #40 | `HIBANA_IMAGE=hibana-flashnext-vision:v15-moe1024 V15_MOE_PAIR_VARIANT=1 docker compose build hibana` | Run that image with `HIBANA_MOE_PAIR_BF16_ROWS=1024` |
 | #25 | `HIBANA_IMAGE=hibana-flashnext-vision:v15-w3-split V15_W3_SPLIT_VARIANT=1 docker compose build hibana` | Run that image with `HIBANA_W3_FLASHNEXT_TRUNK_SPLIT=0` |
 | #37 | `HIBANA_IMAGE=hibana-flashnext-vision:v15-tool-budget V15_FORCED_TOOL_BUDGET_VARIANT=1 docker compose build hibana` | Run that image with `HIBANA_FORCED_TOOL_THINKING_BUDGET=512` and select a named write tool on the implementation turn |
 
@@ -14,9 +13,10 @@ In each command, Compose reads the runtime settings from the shell or `.env`. Ke
 
 ## #40 pair precision and dispatch
 
-This ports the [Hibana draft](https://github.com/prestonlogan/hibana/pull/7). The 1024 override is used at both
-Flash-Next MoE call sites for shared-expert overlap and BF16 pair output. The W3 kernel still dispatches its
-wide schedule at 256 rows. The variant image behaves like the existing image unless the threshold is overridden.
+The main recipe applies [patch 0032](../0032-moe-pair-rounding.patch), based on
+[Hibana draft #7](https://github.com/prestonlogan/hibana/pull/7). It defaults to 1024 at both Flash-Next MoE
+call sites for shared-expert overlap and BF16 pair output. Set `HIBANA_MOE_PAIR_BF16_ROWS=256` for the patch
+0023 behavior. The W3 kernel dispatch remains at 256.
 
 ## #25 tuned trunk split entry
 

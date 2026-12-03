@@ -12,8 +12,8 @@ from hibana.engine.request import Request
 from hibana.engine.sampler import SamplingParams
 
 
-def replay(module, ids, prompt=(), limit=8192, chunk=4):
-    req = Request(list(prompt), SamplingParams(max_new_tokens=limit, stop_token_ids=(guard._EOS_ID,)))
+def replay(module, ids, prompt=(), limit=8192, chunk=4, request_type=Request):
+    req = request_type(list(prompt), SamplingParams(max_new_tokens=limit, stop_token_ids=(guard._EOS_ID,)))
     for start in range(0, len(ids), chunk):
         emitted = ids[start:start + chunk]
         for token in module["apply_think_guard"](req, emitted, enabled_override=True):
@@ -30,24 +30,28 @@ newline = 699
 guard.install_newline_ids({"Ċ": 198, "ĊĊ": 271, ".Ċ": newline})
 rows = [stem + [2000 + item, newline] for item in range(50)]
 copies = [token for row in rows for token in row]
-for chunk in (1, 2, 4, 8):
-    req = replay(vars(guard), copies + [guard._EOS_ID], chunk=chunk)
-    assert req.output_ids == copies + [guard._EOS_ID], (chunk, len(req.output_ids))
-    assert req.finish_reason == "stop"
-    req = replay(vars(guard), rows[0] * 50, chunk=chunk)
-    assert req.finish_reason == "repetition" and len(req.output_ids) < 300
-    assert req.output_ids[-1] == guard._EOS_ID
-# Draft Hibana #4: a 31-token line with two newline tokens is also safe if the
-# entire repeated span occurs in the input. A loop of the first line still stops.
+# Draft Hibana #4: even two consecutive newline tokens are safe if the complete
+# repeated span occurs in the input. A loop of the first line still stops.
 draft_rows = [list(range(100, 128)) + [400 + item, 198, 271] for item in range(50)]
 draft_copy = [token for row in draft_rows for token in row]
-for chunk in (1, 2, 4, 8):
-    req = replay(vars(guard), draft_copy + [guard._EOS_ID], prompt=[9, *draft_copy, 8], chunk=chunk)
-    assert req.output_ids == draft_copy + [guard._EOS_ID] and req.finish_reason == "stop"
-    req = replay(vars(guard), draft_rows[0] * 50, prompt=draft_copy, chunk=chunk)
-    assert req.finish_reason == "repetition"
-with patch.object(request, "_REPORT_REPETITION_STOP", False):
-    assert replay(vars(guard), rows[0] * 50).finish_reason == "stop"
+for flag, expected in ((None, "stop"), ("0", "stop"), ("1", "repetition")):
+    with patch.dict(os.environ):
+        os.environ.pop("HIBANA_REPORT_REPETITION_STOP", None)
+        if flag is not None:
+            os.environ["HIBANA_REPORT_REPETITION_STOP"] = flag
+        request_type = run_path(request.__file__)["Request"]
+    for chunk in (1, 2, 4, 8):
+        req = replay(vars(guard), copies + [guard._EOS_ID], chunk=chunk, request_type=request_type)
+        assert req.output_ids == copies + [guard._EOS_ID], (chunk, len(req.output_ids))
+        assert req.finish_reason == "stop"
+        req = replay(vars(guard), rows[0] * 50, chunk=chunk, request_type=request_type)
+        assert req.finish_reason == expected and len(req.output_ids) < 300
+        assert req.output_ids[-1] == guard._EOS_ID
+        req = replay(vars(guard), draft_copy + [guard._EOS_ID], [9, *draft_copy, 8],
+                     chunk=chunk, request_type=request_type)
+        assert req.output_ids == draft_copy + [guard._EOS_ID] and req.finish_reason == "stop"
+        req = replay(vars(guard), draft_rows[0] * 50, draft_copy, chunk=chunk, request_type=request_type)
+        assert req.finish_reason == expected
 
 assert stop_reason("repetition", None) == ("repetition", None)
 assert replay(vars(guard), copies, limit=51, chunk=1).finish_reason == "length"
