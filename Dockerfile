@@ -173,12 +173,7 @@ RUN git apply /opt/patches/0034-clamp-reasoning-budget.patch \
 RUN git apply /opt/patches/0035-omit-structured-reasoning.patch \
     && .venv/bin/python -m compileall -q hibana/api/server.py
 
-ARG V15_W3_SPLIT_VARIANT=0
 ARG V15_FORCED_TOOL_BUDGET_VARIANT=0
-RUN if [ "$V15_W3_SPLIT_VARIANT" = 1 ]; then \
-        git apply /opt/patches/variants/w3-trunk-split-toggle.patch && \
-        .venv/bin/python /opt/patches/variants/test_w3_trunk_split.py; \
-    fi
 RUN if [ "$V15_FORCED_TOOL_BUDGET_VARIANT" = 1 ]; then \
         git apply /opt/patches/variants/forced-tool-thinking-budget.patch && \
         .venv/bin/python /opt/patches/variants/test_forced_tool_thinking_budget.py; \

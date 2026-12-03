@@ -1,11 +1,9 @@
 # Optional v1.5 decision builds
 
-Build each candidate with its own image name. The normal recipe applies none of these patches. The flags below
-select only the variant named in the command.
+Build each candidate with its own image name. The normal recipe applies none of these patches. The flag below enables the named-tool budget variant.
 
 | Issue | Build command from the recipe root | Runtime selection |
 | --- | --- | --- |
-| #25 | `HIBANA_IMAGE=hibana-flashnext-vision:v15-w3-split V15_W3_SPLIT_VARIANT=1 docker compose build hibana` | Run that image with `HIBANA_W3_FLASHNEXT_TRUNK_SPLIT=0` |
 | #37 | `HIBANA_IMAGE=hibana-flashnext-vision:v15-tool-budget V15_FORCED_TOOL_BUDGET_VARIANT=1 docker compose build hibana` | Run that image with `HIBANA_FORCED_TOOL_THINKING_BUDGET=512` and select a named write tool on the implementation turn |
 
 In each command, Compose reads the runtime settings from the shell or `.env`. Keep using the selected
@@ -20,10 +18,9 @@ call sites for shared-expert overlap and BF16 pair output. Set `HIBANA_MOE_PAIR_
 
 ## #25 tuned trunk split entry
 
-The setting skips the explicit four-way split entry for shape `(13312, 2560, 16)`, including the same
-row bucket used by smaller decode calls. The pre-existing geometry heuristic then selects two splits on
-that shape. The option follows the diagnosis's entry-removal control. Other table entries and explicit split
-arguments are unchanged. [TC-87 evidence](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/25#issuecomment-7367095537)
+Keep the tuned four-way split for `(13312, 2560, 16)`. The warm-matrix bisect reproduced the TC-87 flip on
+v1.0.0 and both tags passed 10/10 isolated trials. The optional split toggle has been removed.
+[TC-87 retest results](../../bench/v15-fix-retests/TC87-CHANGES.md)
 
 ## #37 Go writes and per-turn output limits
 

@@ -4,7 +4,7 @@ index e07b543..b3a96bd 100644
 +++ b/hibana/api/server.py
 @@ -276,6 +276,8 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
          return ids, thinking and rendered.rstrip().endswith("<think>"), at, prompt_media
- 
+
      async def _submit(ids: list[int], params, prompt_media: tuple = ()) -> Ticket:
 +        if params.thinking_budget is not None and params.thinking_budget > params.max_new_tokens:
 +            params = dataclasses.replace(params, thinking_budget=params.max_new_tokens)
@@ -50,7 +50,7 @@ index a55d952..9071cdb 100644
 --- a/tests/unit/test_messages_api.py
 +++ b/tests/unit/test_messages_api.py
 @@ -728,9 +728,9 @@ def test_chat_tool_call_in_unclosed_reasoning_is_a_tool_call(stream):
- 
+
  @pytest.mark.parametrize("path,fields,expected", [
      ("/v1/chat/completions", {"thinking_budget": 1500, "max_tokens": 24000}, 1500),
 -    ("/v1/chat/completions", {"chat_template_kwargs": {"thinking_budget": 300}}, 300),

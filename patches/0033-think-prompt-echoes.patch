@@ -3,12 +3,12 @@ index 074730e..66333c6 100644
 --- a/hibana/engine/think_guard.py
 +++ b/hibana/engine/think_guard.py
 @@ -113,7 +113,7 @@ _CODE_PERIODIC_P1_REPS = int(os.environ.get("HIBANA_TG_CODE_PERIODIC_P1_REPS", "
- 
- 
+
+
  class _PhaseWindow:
 -    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ")
 +    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ", "prompt_grams")
- 
+
      def __init__(self) -> None:
          self.buf: list[int] = []
 @@ -121,6 +121,7 @@ class _PhaseWindow:
@@ -16,13 +16,13 @@ index 074730e..66333c6 100644
          self.short_occ: dict[tuple[int, ...], collections.deque[int]] = {}
          self.code_occ: dict[tuple[int, ...], collections.deque[int]] = {}
 +        self.prompt_grams: dict[tuple[int, ...], bool] = {}
- 
+
      def _novelty_ratio(self, tail_len: int = 256) -> float:
          tail = self.buf[-tail_len:]
 @@ -190,6 +191,32 @@ class _PhaseWindow:
          return False
- 
- 
+
+
 +    def _long_loop(self, source: list[int] | tuple, gram: tuple[int, ...],
 +                   occurrences: collections.deque[int], required: int, is_think: bool) -> bool:
 +        n = len(gram)
@@ -64,7 +64,7 @@ index 074730e..66333c6 100644
 +                            required = long_k
 +                        if reason and self._long_loop(copy_source, gram, dq, required, is_think):
                              triggered = reason
- 
+
              if (_SHORT_HARD_ENABLED or _SHORT_LOWNOV_ENABLED) and blen >= _SHORT_N:
 @@ -272,6 +301,7 @@ class _PhaseWindow:
              lcut = self.pos - _LONG_WIN
@@ -72,5 +72,5 @@ index 074730e..66333c6 100644
              self.long_occ = {k: v for k, v in self.long_occ.items() if v and v[-1] >= lcut}
 +            self.prompt_grams = {gram: copied for gram, copied in self.prompt_grams.items() if gram in self.long_occ}
              self.short_occ = {k: v for k, v in self.short_occ.items() if v and v[-1] >= scut}
- 
+
          if _PERIODIC_ENABLED and triggered is None and self.pos >= 64:

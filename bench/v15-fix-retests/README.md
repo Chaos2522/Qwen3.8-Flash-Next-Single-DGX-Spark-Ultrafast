@@ -24,7 +24,7 @@ and supply `--restore-url` if it serves on a port other than 8888. Start with th
 runner can record and verify what it restores.
 
 When running #24, #33 or #40 individually, build the candidate image beforehand. The scripts default to
-`hibana-flashnext-vision:v15-cloud-close-v3`.
+`hibana-flashnext-vision:v15-cloud-close-v4`.
 Set `--image` to select another local build. `--hf-cache`, `--data-dir` and `--port` override the normal Spark
 paths and port 18889. The optional `--dry-run` records the plan without starting a server.
 
@@ -48,7 +48,7 @@ paths and port 18889. The optional `--dry-run` records the plan without starting
   a paired comparison. Add `--ttft-561` to collect engine TTFT for an uncached prompt. Use the full suites to
   compare warnings, since the isolated trial histories differ.
 - **#25** carries over the Hibana draft's historical build scan and patch-0004 bisect. It uses the five-scenario
-  warm sequence by default and saves trial scores and the first failing build or patch group. The exact
+  warm sequence by default and records trial scores and any localization the results support. The exact
   reporter binary is `3.1.1.dev5+g3dde22497`. To use the publicly available diagnosis build instead, add
   `--tool-eval-version 3.1.1.dev4+ga53ff61de`; the receipt records that difference. See [the build inventory](TC87-CHANGES.md).
 

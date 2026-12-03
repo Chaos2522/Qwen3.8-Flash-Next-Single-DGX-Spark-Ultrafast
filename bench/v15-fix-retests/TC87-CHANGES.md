@@ -2,6 +2,20 @@
 
 The Spark bisect compares the runtime snapshots between `v1.0.0` and `v1.1.1`. It deduplicates identical Dockerfiles, patch trees, Compose files and scripts. Documentation and media commits share those runtime trees.
 
+### Retest results and decision
+
+| Setup | Revision | TC-87 result |
+|---|---|---|
+| Warm five-scenario bisect | v1.0.0 (`c4700cd930d6`) | `[2, 0, 2]`, with 2 points for a pass |
+| TC-87 alone, temperature 0, seed 42 | v1.0.0 (`c4700cd930d6`) | 10/10 passed |
+| TC-87 alone, temperature 0, seed 42 | v1.1.1 (`aa7a0be8f687`) | 10/10 passed |
+
+The warm bisect already failed on the v1.0.0 control, which predates patch 0004. Running TC-87 alone
+gave identical pass rates across the two versions. The flip depends on server state in the warm sequence.
+The earlier split-removal control changed one warmed trajectory, but the bisect cannot localize the failure
+to the tuned split entry. Keep the four-way trunk split-K entry for `(13312, 2560, 16)` and retire the
+optional build that disabled it. The reported Slovak throughput difference remains separate and unresolved.
+
 | Revision | Runtime change | Plausible relevance |
 |---|---|---|
 | `c4700cd` | v1.0.0 control. Hibana at `d474b74` plus 0001 tool arguments, 0002 vision and 0003 speculative vision graphs. | Throughput control. |
@@ -99,8 +113,9 @@ thinking off and a 120-second request timeout. The runner records semantic per-t
 tool and turn trace, then walks cumulative groups from patch 0004 in the first bad build. The final control
 uses the full patch with only the W3 entry dropped.
 
-The isolated cold runs all passed, while the warm matched sequence reached 2, 2, 0 with the trunk split.
-The five-scenario warm matrix is the default. Use a fresh output directory and `--tc87-only` for the isolated
+The earlier diagnosis saw 12/12 isolated cold passes and a `[2, 2, 0]` warm result with the trunk split.
+The later baseline failure and isolated comparison above supersede that localization.
+The five-scenario warm matrix is the runner default. Use a fresh output directory and `--tc87-only` for the isolated
 control. An incomplete bracket yields a failed localization and keeps all intermediate receipts.
 
 Sources are the [recipe tag range](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/compare/v1.0.0...v1.1.1), the [reporter's results](https://gist.github.com/PTom08/e92c82b95dc95f04e6b19eaea357de2c) and the [diagnosis](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/25#issuecomment-7367095537).
