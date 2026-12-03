@@ -24,7 +24,7 @@ and supply `--restore-url` if it serves on a port other than 8888. Start with th
 runner can record and verify what it restores.
 
 When running #24, #33 or #40 individually, build the candidate image beforehand. The scripts default to
-`hibana-flashnext-vision:v15-cloud-close-v1`.
+`hibana-flashnext-vision:v15-cloud-close-v2`.
 Set `--image` to select another local build. `--hf-cache`, `--data-dir` and `--port` override the normal Spark
 paths and port 18889. The optional `--dry-run` records the plan without starting a server.
 

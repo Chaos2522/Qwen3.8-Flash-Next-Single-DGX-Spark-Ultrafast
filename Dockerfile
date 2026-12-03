@@ -165,6 +165,10 @@ RUN git apply /opt/patches/0032-moe-pair-rounding.patch \
 RUN git apply /opt/patches/0033-think-prompt-echoes.patch \
     && .venv/bin/python /opt/patches/test_0030_think_guard.py
 
+# 0034: clamp explicit reasoning budgets to the effective total output cap.
+RUN git apply /opt/patches/0034-clamp-reasoning-budget.patch \
+    && .venv/bin/python -m compileall -q hibana/api/server.py
+
 ARG V15_W3_SPLIT_VARIANT=0
 ARG V15_FORCED_TOOL_BUDGET_VARIANT=0
 RUN if [ "$V15_W3_SPLIT_VARIANT" = 1 ]; then \

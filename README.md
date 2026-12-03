@@ -229,19 +229,25 @@ Thinking is on by default, as on the model card. A request turns it off with
 `chat_template_kwargs.enable_thinking: false`. Reasoning comes back in `reasoning_content`. Any `model` id works.
 Anthropic-style `image` blocks with a base64 source work too.
 
-For `POST /v1/chat/completions`:
+### Thinking budgets and effort
 
-| Request setting | Effect |
-| --- | --- |
-| `max_tokens`, `max_completion_tokens`, `sampling_params.max_new_tokens` | Caps total generated tokens, including reasoning and answer. The first non-null setting in this order wins. With the guard enabled and an output cap of at least 64, the default thinking budget is 75% of that cap, with a 32-token minimum and 24,576-token ceiling. The guard can wait for a boundary, up to 48 tokens, within the output cap. |
-| `thinking_budget` | Nonnegative reasoning-token cap for an open Qwen thinking block. The server selects the closing token at the cap, within the total output limit. The top-level field takes precedence over `chat_template_kwargs.thinking_budget`. Invalid values and placement inside `sampling_params` return HTTP 400. If omitted, the profile's guard settings apply. |
-| `reasoning_effort` | Adjusts template instructions. `low` asks for brief reasoning, `medium` uses the model template's ordinary instructions, and `high`, `xhigh`, and `max` select `xhigh` for more careful reasoning. Effort changes template instructions only. |
-| `chat_template_kwargs.reasoning_effort` | Passes the value directly to the model template and takes precedence over the top-level effort. |
-| `chat_template_kwargs.enable_thinking` | Set to `false` to start generation outside the thinking block. |
+| Request setting | Chat Completions (`/v1/chat/completions`) | Messages (`/v1/messages`) |
+| --- | --- | --- |
+| Total output cap | First non-null of `max_tokens`, `max_completion_tokens`, and `sampling_params.max_new_tokens`. Omitted values give the remaining context window. | `max_tokens` is required and is capped to the remaining context window. Chat aliases are ignored. |
+| `thinking_budget` | Top-level value takes precedence over `chat_template_kwargs.thinking_budget`. | Top-level value takes precedence over `thinking.budget_tokens` with `thinking.type: "enabled"`, then `chat_template_kwargs.thinking_budget`. Native budgets with `adaptive` or `disabled` are ignored. |
+| `sampling_params.thinking_budget` | HTTP 400. | HTTP 400. |
+| Effort | `reasoning_effort` selects template instructions. `output_config.effort` is a fallback. | `output_config.effort` selects the same template instructions. A top-level `reasoning_effort` takes precedence. |
+| `chat_template_kwargs.reasoning_effort` | Passed directly to the template and takes precedence over other effort fields. | Same. |
+| Thinking switch | `chat_template_kwargs.enable_thinking: false` starts outside the thinking block. | `thinking.type` takes precedence over the template switch. `enabled` and `adaptive` start in thinking, and `disabled` starts outside it. |
 
-`POST /v1/messages` uses `max_tokens`, honors `thinking.type` as the thinking switch, and accepts
-`output_config.effort` for template instructions. A top-level `thinking_budget` takes precedence over
-`thinking.budget_tokens` when `thinking.type` is `enabled`, followed by `chat_template_kwargs.thinking_budget`.
+An explicit budget must be a nonnegative integer. Hibana clamps it to the effective total output cap and applies
+it while thinking is open. The closing token and answer use the same total cap, so a budget equal to that cap
+can use the entire reply for thinking. With no explicit budget, an enabled guard uses 75% of the output cap
+for caps of at least 64 tokens, with a 32-token minimum and 24,576-token ceiling. It can wait up to 48 tokens
+for a boundary within the cap.
+
+Effort adjusts the template only. `low` asks for brief reasoning, `medium` uses ordinary instructions, and
+`high`, `xhigh`, and `max` map to `xhigh`. Unrecognized top-level effort values leave the template default.
 `POST /v1/responses` returns HTTP 404.
 
 When the think guard ends a visible repetition loop, the finish reason defaults to `stop`.
@@ -408,7 +414,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-cloud-close-v1` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-cloud-close-v2` | Engine image tag |
 
 ## Quality and limits
 

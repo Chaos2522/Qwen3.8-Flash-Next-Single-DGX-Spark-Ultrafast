@@ -203,7 +203,7 @@ def main(argv=None):
     parser.add_argument("issue", choices=EXPECTED)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--recipe", type=Path, default=RECIPE)
-    parser.add_argument("--image", default="hibana-flashnext-vision:v15-cloud-close-v1")
+    parser.add_argument("--image", default="hibana-flashnext-vision:v15-cloud-close-v2")
     parser.add_argument("--hf-cache", type=Path, default=Path.home() / ".cache/huggingface")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".cache/hibana-flashnext")
     parser.add_argument("--port", type=int, default=18889)

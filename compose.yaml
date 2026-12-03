@@ -4,7 +4,7 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:v15-cloud-close-v1}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:v15-cloud-close-v2}
   build:
     context: .
     args:
