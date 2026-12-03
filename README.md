@@ -245,10 +245,11 @@ does not set a token cap. `POST /v1/responses` returns HTTP 404.
 
 When the think guard ends a visible repetition loop, OpenAI-compatible streaming and non-streaming responses
 report `finish_reason: "repetition"`. The Messages API reports `stop_reason: "repetition"`. Both are Hibana
-extensions. A guard that closes only the thinking block lets generation continue. The final reason describes how
+extensions. Set `HIBANA_REPORT_REPETITION_STOP=0` for clients that require the previous `stop` value.
+A guard that closes only the thinking block lets generation continue. The final reason describes how
 the answer itself ended.
 
-The guard distinguishes shared-prefix lines with different text from identical-line loops. In thinking,
+The guard checks copied spans against the input and distinguishes shared-prefix lines with different text from identical-line loops. In thinking,
 the long low-novelty detector starts at 512 tokens and repetition checks can allow a contiguous restatement
 of the prompt. Thinking repetition thresholds and that minimum scale from 1× at an 8,192-token output limit to
 2× at 24,576 tokens. The total output cap and thinking budget still apply. These changes apply when

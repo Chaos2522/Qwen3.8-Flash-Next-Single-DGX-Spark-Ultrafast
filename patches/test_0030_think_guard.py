@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from hibana.api.messages import stop_reason
 from hibana.engine import think_guard as guard
+from hibana.engine import request
 from hibana.engine.request import Request
 from hibana.engine.sampler import SamplingParams
 
@@ -36,6 +37,18 @@ for chunk in (1, 2, 4, 8):
     req = replay(vars(guard), rows[0] * 50, chunk=chunk)
     assert req.finish_reason == "repetition" and len(req.output_ids) < 300
     assert req.output_ids[-1] == guard._EOS_ID
+# Draft Hibana #4: a 31-token line with two newline tokens is also safe if the
+# entire repeated span occurs in the input. A loop of the first line still stops.
+draft_rows = [list(range(100, 128)) + [400 + item, 198, 271] for item in range(50)]
+draft_copy = [token for row in draft_rows for token in row]
+for chunk in (1, 2, 4, 8):
+    req = replay(vars(guard), draft_copy + [guard._EOS_ID], prompt=[9, *draft_copy, 8], chunk=chunk)
+    assert req.output_ids == draft_copy + [guard._EOS_ID] and req.finish_reason == "stop"
+    req = replay(vars(guard), draft_rows[0] * 50, prompt=draft_copy, chunk=chunk)
+    assert req.finish_reason == "repetition"
+with patch.object(request, "_REPORT_REPETITION_STOP", False):
+    assert replay(vars(guard), rows[0] * 50).finish_reason == "stop"
+
 assert stop_reason("repetition", None) == ("repetition", None)
 assert replay(vars(guard), copies, limit=51, chunk=1).finish_reason == "length"
 
