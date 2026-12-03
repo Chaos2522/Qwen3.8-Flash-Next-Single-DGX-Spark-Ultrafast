@@ -1,0 +1,73 @@
+diff --git a/hibana/api/server.py b/hibana/api/server.py
+index e07b543..7c491bb 100644
+--- a/hibana/api/server.py
++++ b/hibana/api/server.py
+@@ -38,6 +38,7 @@ from hibana.api.parsers.tools import TOOL_CALL_START, has_tool_call, parse_tool_
+ from hibana.api.validation import _configured_sampling_defaults, _output_spec, _sampling_from, _stops, _template_kwargs, _thinking_budget
+ from hibana.engine.loop import EngineUnavailable, Ticket, EngineLoop
+ from hibana.engine import think_close
++from hibana.engine.config import current as engine_config
+ from hibana.engine.grammar import Grammars
+ from hibana.engine.sampler import InvalidRequest
+ from hibana.engine.scheduler import QueueFull, Scheduler
+@@ -160,6 +161,13 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+         return messages, None
+     grammar_builder = [grammars]  # made from the tokenizer on the first constrained request
+ 
++    def _turn_thinking_budget(body, in_reasoning, spec, *, native=None):
++        budget = _thinking_budget(body, in_reasoning, native=native)
++        if budget is None and in_reasoning and spec is not None and spec[0] == "tool_call" and spec[1]:
++            # The client has selected a specific action. Reserve the rest of the turn for it.
++            return engine_config().forced_tool_thinking_budget
++        return budget
++
+     def _constraint(spec: tuple[str, object], tools: list | None, in_reasoning: bool):
+         """The request's Constraint (engine/grammar.py); compiling runs off the event loop."""
+         if grammar_builder[0] is None:  # the served target's vocabulary: the masks cover its logits rows
+@@ -522,7 +530,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+         # OpenAI API, vLLM and SGLang: a fixed default cut off clients that leave it unset (Aider) mid-thought.
+         limit = describe.get("context_length", targets.DEFAULT_TARGET.context_length)
+         params = _sample(body, max_default=max(1, limit - len(ids)), chat=True)
+-        params.thinking_budget = _thinking_budget(body, in_reasoning)
++        params.thinking_budget = _turn_thinking_budget(body, in_reasoning, spec)
+         params.message_boundary = boundary
+         if spec is not None:
+             params.constraint = await asyncio.to_thread(_constraint, spec, tools, in_reasoning)
+@@ -694,7 +702,7 @@ def create_app(engine: EngineLoop, tok: SnapshotTokenizer, tmpl: ChatTemplate, d
+         params = _sample({**sampling, "max_tokens": max_tokens}, chat=True)
+         thinking = body.get("thinking") or {}
+         native_budget = thinking.get("budget_tokens") if thinking.get("type") == "enabled" else None
+-        params.thinking_budget = _thinking_budget(body, in_reasoning, native=native_budget)
++        params.thinking_budget = _turn_thinking_budget(body, in_reasoning, forced, native=native_budget)
+         params.message_boundary = boundary
+         if forced is not None:
+             if not tools:
+diff --git a/hibana/engine/config.py b/hibana/engine/config.py
+index ec8e4a0..dcd1172 100644
+--- a/hibana/engine/config.py
++++ b/hibana/engine/config.py
+@@ -130,6 +130,7 @@ class EngineConfig:
+     mtp_qsa_guide_min_context: int = 65536    # HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT: minimum context before guided drafting activates
+     qsa_prefill_backend: str = "original"    # HIBANA_QSA_PREFILL_BACKEND: original, auto, optimized (SM121 TP1/TP2, <=32K)
+     ple_resident: str = "auto"                 # HIBANA_PLE_RESIDENT: Flash-Next's PLE table in device memory, each tensor-parallel rank its share of the heads; auto: on two Sparks, 0: off
++    forced_tool_thinking_budget: int | None = None  # HIBANA_FORCED_TOOL_THINKING_BUDGET
+     smooth_streaming: bool = False             # HIBANA_SMOOTH_STREAMING: yield sooner to an active decode
+     # --- the SSD tier (cache/ssd.py) under the GPU prefix cache
+     ssd: bool = False                         # HIBANA_SSD
+@@ -163,6 +164,8 @@ class EngineConfig:
+                              f"got {self.qsa_prefill_backend!r}")
+         if self.verify_attention not in ("auto", "fa2"):
+             raise ValueError(f"HIBANA_VERIFY_ATTENTION must be auto or fa2; got {self.verify_attention!r}")
++        if self.forced_tool_thinking_budget is not None and self.forced_tool_thinking_budget < 0:
++            raise ValueError("HIBANA_FORCED_TOOL_THINKING_BUDGET must be a nonnegative integer")
+         if self.mtp_qsa_guide_width > 2048:
+             raise ValueError("HIBANA_MTP_QSA_GUIDE_WIDTH must be at most 2048, "
+                              f"the target sparse-attention selection width; got {self.mtp_qsa_guide_width}")
+@@ -225,6 +228,7 @@ class EngineConfig:
+             mtp_qsa_guide_min_context=_positive(e, "HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT", 65536),
+             qsa_prefill_backend=_str(e, "HIBANA_QSA_PREFILL_BACKEND", "original"),
+             ple_resident=e.get("HIBANA_PLE_RESIDENT", "auto"),
++            forced_tool_thinking_budget=_int(e, "HIBANA_FORCED_TOOL_THINKING_BUDGET", None),
+             smooth_streaming=_flag(e, "HIBANA_SMOOTH_STREAMING"),
+             ssd=_flag(e, "HIBANA_SSD"),
+             ssd_gib=float(e.get("HIBANA_SSD_GIB") or "200"),

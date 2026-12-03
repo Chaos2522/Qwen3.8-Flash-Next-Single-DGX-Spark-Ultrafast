@@ -1,0 +1,59 @@
+diff --git a/hibana/engine/config.py b/hibana/engine/config.py
+index ec8e4a0..8af5ca8 100644
+--- a/hibana/engine/config.py
++++ b/hibana/engine/config.py
+@@ -151,11 +151,14 @@ class EngineConfig:
+     # --- diagnostics and benchmark loader
+     debug_sync: bool = False                  # HIBANA_DEBUG_SYNC
+     bench_verify_state: str = "snapshots"     # HIBANA_BENCH_VERIFY_STATE
++    moe_pair_bf16_rows: int = 256  # Flash-Next W3 pair precision and shared overlap
+     moe_keep: int = 0                         # HIBANA_MOE_KEEP=k: top experts a token is guaranteed in decode and verify (0, or k >= the top-k: all)
+     moe_budget: int = 0                       # HIBANA_MOE_BUDGET=[P:]B: distinct experts a decode or verify forward reads, min(B, P x requests); 0: off (moe.py route_budget)
+     moe_budget_per_request: int = 0           # the P of HIBANA_MOE_BUDGET=P:B
+ 
+     def __post_init__(self) -> None:
++        if self.moe_pair_bf16_rows < 1:
++            raise ValueError("HIBANA_MOE_PAIR_BF16_ROWS must be at least 1")
+         if self.bolt_experts not in ("bf16", "fp8", "b12x"):
+             raise ValueError(f"HIBANA_BOLT_EXPERTS must be bf16, fp8 or b12x; got {self.bolt_experts!r}")
+         if self.qsa_prefill_backend not in ("original", "auto", "optimized"):
+@@ -242,6 +245,7 @@ class EngineConfig:
+             trace_confidence=_flag(e, "HIBANA_TRACE_CONFIDENCE"),
+             debug_sync=_flag(e, "HIBANA_DEBUG_SYNC"),
+             bench_verify_state=e.get("HIBANA_BENCH_VERIFY_STATE", "snapshots"),
++            moe_pair_bf16_rows=_positive(e, "HIBANA_MOE_PAIR_BF16_ROWS", 256),
+             moe_keep=_int(e, "HIBANA_MOE_KEEP", 0),
+             moe_budget=budget[1],
+             moe_budget_per_request=budget[0],
+diff --git a/hibana/model/flashnext/moe.py b/hibana/model/flashnext/moe.py
+index e24b551..2dbafae 100644
+--- a/hibana/model/flashnext/moe.py
++++ b/hibana/model/flashnext/moe.py
+@@ -93,6 +93,7 @@ class MoeLayer:
+                                               ColumnParallel((shared_inter, shared_inter)))
+         self.shared_down = linear_cls.load(w, [f"{prefix}.shared_expert.down_proj.weight"], device, precision, ROW_PARALLEL)
+         cfg = current()
++        self.pair_bf16_rows = cfg.moe_pair_bf16_rows
+         # Expert selection in decode and verify forwards (HIBANA_MOE_KEEP / HIBANA_MOE_BUDGET, route_budget): the call
+         # reads at most a budget of distinct experts, chosen for all its tokens; each token keeps its own top experts
+         # (`guarantee`, at most `keep`), then takes others from the set, up to topk. Slots left over name no expert,
+@@ -190,9 +191,8 @@ class MoeLayer:
+         if self.w3 is not None:
+             # the 3-bit experts' per-pair outputs, summed by the combine itself: the same bits without the routed sum's round trip
+             from hibana.kernels.w3_moe import w3_moe
+-            from hibana.kernels.w3_moe import WIDE_ROWS
+             # prefill calls return the pairs in BF16: half the traffic of their widest tensor
+-            if x.is_cuda and x.shape[0] < WIDE_ROWS and os.environ.get("HIBANA_MOE_OVERLAP", "1") != "0":
++            if x.is_cuda and x.shape[0] < self.pair_bf16_rows and os.environ.get("HIBANA_MOE_OVERLAP", "1") != "0":
+                 main = torch.cuda.current_stream(x.device)
+                 side = _get_shared_stream(x.device)
+                 side.wait_stream(main)
+@@ -203,7 +203,7 @@ class MoeLayer:
+                 main.wait_stream(side)
+             else:
+                 ids, weights = self.route(x, ctx)
+-                pairs = w3_moe(self.w3, x, ids, weights, pairs=True, pairs_bf16=x.shape[0] >= WIDE_ROWS)
++                pairs = w3_moe(self.w3, x, ids, weights, pairs=True, pairs_bf16=x.shape[0] >= self.pair_bf16_rows)
+                 shared = self.shared_down(self.shared_gate_up(x), act=ACT_SILU_MUL)
+             return moe_combine_pairs(pairs, ids.to(torch.int32).contiguous(), weights.float().contiguous(), shared, x, self.shared_gate_vec,
+                                      self.w3.base, self.w3.experts)

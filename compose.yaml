@@ -4,11 +4,14 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v37}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v38}
   build:
     context: .
     args:
       HIBANA_COMMIT: ${HIBANA_COMMIT:-d474b74d5a892b2cd1cc8fc50cb17946e2a539bb}
+      V15_MOE_PAIR_VARIANT: "${V15_MOE_PAIR_VARIANT:-0}"
+      V15_W3_SPLIT_VARIANT: "${V15_W3_SPLIT_VARIANT:-0}"
+      V15_FORCED_TOOL_BUDGET_VARIANT: "${V15_FORCED_TOOL_BUDGET_VARIANT:-0}"
 
 # Hibana reads its pins from the source (hibana/model/flashnext/config.py), these paths from the environment.
 x-paths: &paths
@@ -80,6 +83,9 @@ services:
       DEFAULT_TEMPERATURE: ${DEFAULT_TEMPERATURE:-}
       DEFAULT_TOP_P: ${DEFAULT_TOP_P:-}
       # Empty leaves the profile and engine defaults in charge.
+      HIBANA_MOE_PAIR_BF16_ROWS: ${HIBANA_MOE_PAIR_BF16_ROWS:-}
+      HIBANA_W3_FLASHNEXT_TRUNK_SPLIT: ${HIBANA_W3_FLASHNEXT_TRUNK_SPLIT:-}
+      HIBANA_FORCED_TOOL_THINKING_BUDGET: ${HIBANA_FORCED_TOOL_THINKING_BUDGET:-}
       HIBANA_REPORT_REPETITION_STOP: ${HIBANA_REPORT_REPETITION_STOP:-1}
       HIBANA_THINK_GUARD: ${HIBANA_THINK_GUARD:-}
       HIBANA_TG_LONG_HARD_ENABLED: ${HIBANA_TG_LONG_HARD_ENABLED:-}

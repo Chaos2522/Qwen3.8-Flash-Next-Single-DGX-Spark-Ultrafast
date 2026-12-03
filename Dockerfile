@@ -158,6 +158,23 @@ RUN git apply /opt/patches/0030-think-guard-replays.patch \
 RUN git apply /opt/patches/0031-reject-thinking-budget.patch \
     && .venv/bin/python /opt/patches/test_0031_thinking_budget.py
 
+# The owner can build these decision candidates independently. The default image applies none.
+ARG V15_MOE_PAIR_VARIANT=0
+ARG V15_W3_SPLIT_VARIANT=0
+ARG V15_FORCED_TOOL_BUDGET_VARIANT=0
+RUN if [ "$V15_MOE_PAIR_VARIANT" = 1 ]; then \
+        git apply /opt/patches/variants/moe-pair-rounding.patch && \
+        .venv/bin/python /opt/patches/variants/test_moe_pair_rounding.py; \
+    fi
+RUN if [ "$V15_W3_SPLIT_VARIANT" = 1 ]; then \
+        git apply /opt/patches/variants/w3-trunk-split-toggle.patch && \
+        .venv/bin/python /opt/patches/variants/test_w3_trunk_split.py; \
+    fi
+RUN if [ "$V15_FORCED_TOOL_BUDGET_VARIANT" = 1 ]; then \
+        git apply /opt/patches/variants/forced-tool-thinking-budget.patch && \
+        .venv/bin/python /opt/patches/variants/test_forced_tool_thinking_budget.py; \
+    fi
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \
