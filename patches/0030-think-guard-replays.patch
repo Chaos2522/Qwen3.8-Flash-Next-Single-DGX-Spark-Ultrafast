@@ -1,0 +1,318 @@
+diff --git a/hibana/api/messages.py b/hibana/api/messages.py
+index 25b05d1..fe300ac 100644
+--- a/hibana/api/messages.py
++++ b/hibana/api/messages.py
+@@ -280,6 +280,8 @@ def stop_reason(reason: str, stop_hit: str | None) -> tuple[str, str | None]:
+         return "tool_use", None
+     if stop_hit is not None:
+         return "stop_sequence", stop_hit
++    if reason == "repetition":
++        return "repetition", None
+     return ("max_tokens" if reason == "length" else "end_turn"), None
+ 
+ 
+diff --git a/hibana/engine/request.py b/hibana/engine/request.py
+index c039202..2e45b02 100644
+--- a/hibana/engine/request.py
++++ b/hibana/engine/request.py
+@@ -37,6 +37,7 @@ class Request(RequestState):
+     # progress and timing
+     finished: bool = False
+     finish_reason: str = ""
++    guard_stop_at: int = 0  # output position of an EOS inserted by the repetition guard
+     cancel_requested: bool = False
+     t_arrival: float = field(default_factory=time.perf_counter)
+     t_first_token: float = 0.0
+@@ -89,7 +90,9 @@ class Request(RequestState):
+             self.state = State.RUNNING
+         self.output_ids.append(token)
+         think_close.note(self, token)
+-        if self.grammar is not None and not self.grammar.accept(token):
++        if len(self.output_ids) == self.guard_stop_at:
++            self._finish("repetition")
++        elif self.grammar is not None and not self.grammar.accept(token):
+             self._finish("grammar")  # every path masks by the grammar, so this means a bug, not model output
+         elif not self.params.ignore_eos and token in self.params.stop_token_ids:
+             self._finish("stop")
+diff --git a/hibana/engine/think_close.py b/hibana/engine/think_close.py
+index 3038478..2b59675 100644
+--- a/hibana/engine/think_close.py
++++ b/hibana/engine/think_close.py
+@@ -13,7 +13,7 @@ from __future__ import annotations
+ 
+ import torch
+ 
+-from hibana.engine.think_guard import _CLOSE_ID as CLOSE_ID, _OPEN_ID as OPEN_ID
++from hibana.engine.think_guard import _CLOSE_ID as CLOSE_ID, _OPEN_ID as OPEN_ID, install_newline_ids
+ 
+ # The turn-ending stop tokens (im_end, endoftext): never legal inside thinking.
+ # Masking only the close id routes quote-intent into EOS, which the think
+@@ -25,6 +25,7 @@ def install(ex, tok) -> None:
+     """Attach the ends-in-newline and fence-count tables plus a decode fn to the
+     executor (`ex`). `tok` is the api SnapshotTokenizer."""
+     vocab = tok._tok.get_vocab(with_added_tokens=True)
++    install_newline_ids(vocab)
+     # The model's vocabulary is wider than the tokenizer's (Flash-Next: 248,320 logits, 248,077 entries): an id in the
+     # gap is a legal prompt id and a possible sample, and it indexes these tables.
+     size = max(max(vocab.values()) + 1, int(getattr(getattr(ex, "target", None), "vocab_size", 0) or 0))
+diff --git a/hibana/engine/think_guard.py b/hibana/engine/think_guard.py
+index 0cc78b1..9f41ef1 100644
+--- a/hibana/engine/think_guard.py
++++ b/hibana/engine/think_guard.py
+@@ -22,6 +22,7 @@ Adds on top of THINK_GUARD v3:
+ from __future__ import annotations
+ 
+ import collections
++import math
+ import os
+ import sys
+ 
+@@ -37,6 +38,7 @@ _FENCE_IDS = frozenset(
+     if x.strip()
+ )
+ _BOUNDARY_IDS = frozenset((198, 271, 13))  # '\n', '\n\n', '.'
++_NEWLINE_IDS = frozenset((198, 271))
+ _NL2_ID = 271  # '\n\n'
+ 
+ _BUDGET_FRAC = float(os.environ.get("HIBANA_THINK_BUDGET_FRAC", "0.75"))
+@@ -58,6 +60,29 @@ _SOFT_START_FRAC = float(os.environ.get("HIBANA_THINK_SOFT_START_FRAC", "0.25")
+ _SOFT_END_FRAC = float(os.environ.get("HIBANA_THINK_SOFT_END_FRAC", "0.50") or "0.50")
+ _SOFT_FIRM_FRAC = float(os.environ.get("HIBANA_THINK_SOFT_FIRM_FRAC", "0.68") or "0.68")
+ 
++def _detector_enabled(name: str) -> bool:
++    return os.environ.get(f"HIBANA_TG_{name}_ENABLED", "1") != "0"
++
++
++_LONG_HARD_ENABLED = _detector_enabled("LONG_HARD")
++_LONG_LOWNOV_ENABLED = _detector_enabled("LONG_LOWNOV")
++_SHORT_HARD_ENABLED = _detector_enabled("SHORT_HARD")
++_SHORT_LOWNOV_ENABLED = _detector_enabled("SHORT_LOWNOV")
++_PERIODIC_ENABLED = _detector_enabled("PERIODIC")
++_CODE_LONG_ENABLED = _detector_enabled("CODE_LONG")
++_CODE_PERIODIC_ENABLED = _detector_enabled("CODE_PERIODIC")
++_BUDGET_ENABLED = _detector_enabled("BUDGET")
++_PREMATURE_EOS_ENABLED = _detector_enabled("PREMATURE_EOS")
++_POST_CLOSE_EOS_ENABLED = _detector_enabled("POST_CLOSE_EOS")
++_LONG_THINK_MIN_TOKENS = int(os.environ.get("HIBANA_TG_LONG_THINK_MIN_TOKENS", "512"))
++
++
++def install_newline_ids(vocab: dict[str, int]) -> None:
++    """Keep a host-side set for newline tokens, including punctuation plus a newline."""
++    global _NEWLINE_IDS
++    _NEWLINE_IDS = frozenset(token for text, token in vocab.items() if "Ċ" in text or "\n" in text)
++
++
+ # Prose & thinking n-gram parameters
+ _LONG_N = int(os.environ.get("HIBANA_TG_LONG_N", "24"))
+ _LONG_WIN = int(os.environ.get("HIBANA_TG_LONG_WIN", "4096"))
+@@ -88,7 +113,7 @@ _CODE_PERIODIC_P1_REPS = int(os.environ.get("HIBANA_TG_CODE_PERIODIC_P1_REPS", "
+ 
+ 
+ class _PhaseWindow:
+-    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ")
++    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ", "prompt_offset")
+ 
+     def __init__(self) -> None:
+         self.buf: list[int] = []
+@@ -96,6 +121,7 @@ class _PhaseWindow:
+         self.long_occ: dict[tuple[int, ...], collections.deque[int]] = {}
+         self.short_occ: dict[tuple[int, ...], collections.deque[int]] = {}
+         self.code_occ: dict[tuple[int, ...], collections.deque[int]] = {}
++        self.prompt_offset: int | None = None
+ 
+     def _novelty_ratio(self, tail_len: int = 256) -> float:
+         tail = self.buf[-tail_len:]
+@@ -132,7 +158,46 @@ class _PhaseWindow:
+                 return p
+         return 0
+ 
+-    def push_and_check(self, tokens: list[int], mode: str) -> str | None:
++    def _distinct_lines(self, occurrences: collections.deque[int]) -> bool:
++        # Consecutive matches are the same distance into different lines when each interval has
++        # one line break. Require distinct intervening text to keep identical-line loops eligible.
++        base = self.pos - len(self.buf)
++        positions = [end - _SHORT_N + 1 for end in occurrences]
++        if positions[0] < base:
++            return False
++        lines = set()
++        for start, end in zip(positions, positions[1:]):
++            line = tuple(self.buf[start - base:end - base])
++            if sum(token in _NEWLINE_IDS for token in line) != 1 or line in lines:
++                return False
++            lines.add(line)
++        return bool(lines)
++
++    def _restates_prompt(self, start: int, prompt: list[int] | tuple) -> bool:
++        # Require the entire span of repeats to occur contiguously in the input. A single
++        # copied phrase does not exempt a model that keeps generating it beyond the source.
++        base = self.pos - len(self.buf)
++        if not prompt or start < base:
++            return False
++        span = self.buf[start - base:]
++        if self.prompt_offset is not None:
++            index = start + self.prompt_offset
++            if index >= 0 and prompt[index:index + len(span)] == span:
++                return True
++        index = 0
++        while index <= len(prompt) - len(span):
++            try:
++                index = prompt.index(span[0], index, len(prompt) - len(span) + 1)
++            except ValueError:
++                return False
++            if prompt[index:index + len(span)] == span:
++                self.prompt_offset = index - start
++                return True
++            index += 1
++        return False
++
++    def push_and_check(self, tokens: list[int], mode: str, prompt: list[int] | tuple = (),
++                       scale: float = 1.0) -> str | None:
+         if not tokens:
+             return None
+         if mode == "code":
+@@ -148,6 +213,11 @@ class _PhaseWindow:
+         long_nov_max = _LONG_THINK_NOV_MAX if is_think else _LONG_VIS_NOV_MAX
+         short_k = _SHORT_THINK_K if is_think else _SHORT_VIS_K
+         short_hard_k = (_SHORT_HARD_K + 4) if is_think else _SHORT_HARD_K
++        long_k = math.ceil(long_k * scale)
++        long_hard_k = math.ceil(long_hard_k * scale)
++        short_k = math.ceil(short_k * scale)
++        short_hard_k = math.ceil(short_hard_k * scale)
++        min_long = math.ceil(_LONG_THINK_MIN_TOKENS * scale) if is_think else 0
+         triggered: str | None = None
+ 
+         for tok in tokens:
+@@ -156,7 +226,7 @@ class _PhaseWindow:
+             self.pos += 1
+             blen = len(self.buf)
+ 
+-            if blen >= long_n:
++            if (_LONG_HARD_ENABLED or _LONG_LOWNOV_ENABLED) and blen >= long_n:
+                 gram = tuple(self.buf[-long_n:])
+                 dq = self.long_occ.get(gram)
+                 if dq is None:
+@@ -169,12 +239,16 @@ class _PhaseWindow:
+                     dq.append(t)
+                     cnt = len(dq)
+                     if triggered is None:
+-                        if cnt >= long_hard_k:
+-                            triggered = f"long_n{long_n}_k{cnt}"
+-                        elif cnt >= long_k and self._novelty_ratio() < long_nov_max:
+-                            triggered = f"long_lownov_n{long_n}_k{cnt}"
+-
+-            if blen >= _SHORT_N:
++                        reason = None
++                        if _LONG_HARD_ENABLED and cnt >= long_hard_k:
++                            reason = f"long_n{long_n}_k{cnt}"
++                        elif (_LONG_LOWNOV_ENABLED and cnt >= long_k and self.pos >= min_long
++                              and self._novelty_ratio() < long_nov_max):
++                            reason = f"long_lownov_n{long_n}_k{cnt}"
++                        if reason and not self._restates_prompt(dq[0] - long_n + 1, prompt):
++                            triggered = reason
++
++            if (_SHORT_HARD_ENABLED or _SHORT_LOWNOV_ENABLED) and blen >= _SHORT_N:
+                 gram = tuple(self.buf[-_SHORT_N:])
+                 dq = self.short_occ.get(gram)
+                 if dq is None:
+@@ -187,22 +261,30 @@ class _PhaseWindow:
+                     dq.append(t)
+                     cnt = len(dq)
+                     if triggered is None:
+-                        if cnt >= short_hard_k and self._novelty_ratio() < _SHORT_HARD_NOV_MAX:
+-                            triggered = f"short_hard_n{_SHORT_N}_k{cnt}"
+-                        elif cnt >= short_k and self._novelty_ratio() < _SHORT_NOVELTY_MAX:
+-                            triggered = f"short_lownov_n{_SHORT_N}_k{cnt}"
+-
+-        if len(self.buf) > _LONG_WIN + 512:
+-            self.buf = self.buf[-_LONG_WIN:]
++                        reason = None
++                        if (_SHORT_HARD_ENABLED and cnt >= short_hard_k
++                                and self._novelty_ratio() < _SHORT_HARD_NOV_MAX):
++                            reason = f"short_hard_n{_SHORT_N}_k{cnt}"
++                        elif (_SHORT_LOWNOV_ENABLED and cnt >= short_k
++                              and self._novelty_ratio() < _SHORT_NOVELTY_MAX):
++                            reason = f"short_lownov_n{_SHORT_N}_k{cnt}"
++                        if reason and not self._restates_prompt(dq[0] - _SHORT_N + 1, prompt):
++                            if is_think or not self._distinct_lines(dq):
++                                triggered = reason
++
++        retained = max(_LONG_WIN + long_n, short_win + _SHORT_N, 64 * 16, 256)
++        if len(self.buf) > retained + 512:
++            self.buf = self.buf[-retained:]
+             lcut = self.pos - _LONG_WIN
+             scut = self.pos - short_win
+             self.long_occ = {k: v for k, v in self.long_occ.items() if v and v[-1] >= lcut}
+             self.short_occ = {k: v for k, v in self.short_occ.items() if v and v[-1] >= scut}
+ 
+-        if triggered is None and self.pos >= 64:
++        if _PERIODIC_ENABLED and triggered is None and self.pos >= 64:
+             # A requested six-line copy can look periodic even after its last line.
+-            p = self._tail_periodic(min_reps=(8 if is_think else 7), min_p1_reps=32, min_span_tokens=64)
+-            if p:
++            reps = math.ceil(8 * scale) if is_think else 7
++            p = self._tail_periodic(min_reps=reps, min_p1_reps=64, min_span_tokens=64)
++            if p and not self._restates_prompt(self.pos - max(64, p * reps), prompt):
+                 triggered = f"periodic_p{p}"
+         return triggered
+ 
+@@ -212,7 +294,7 @@ class _PhaseWindow:
+             self.buf.append(tok)
+             t = self.pos
+             self.pos += 1
+-            if len(self.buf) >= _CODE_LONG_N:
++            if _CODE_LONG_ENABLED and len(self.buf) >= _CODE_LONG_N:
+                 gram = tuple(self.buf[-_CODE_LONG_N:])
+                 dq = self.code_occ.get(gram)
+                 if dq is None:
+@@ -232,7 +314,7 @@ class _PhaseWindow:
+             ccut = self.pos - _CODE_LONG_WIN
+             self.code_occ = {k: v for k, v in self.code_occ.items() if v and v[-1] >= ccut}
+ 
+-        if triggered is None and self.pos >= 128:
++        if _CODE_PERIODIC_ENABLED and triggered is None and self.pos >= 128:
+             p = self._tail_periodic(
+                 min_reps=_CODE_PERIODIC_REPS,
+                 min_p1_reps=_CODE_PERIODIC_P1_REPS,
+@@ -435,7 +517,8 @@ def apply_think_guard(r, emitted: list[int], enabled_override: bool | None = Non
+         st.think_tokens += len(emitted)
+         # 1. Rescue premature EOS inside <think>
+         if (
+-            not ignore_eos
++            _PREMATURE_EOS_ENABLED
++            and not ignore_eos
+             and not st.forced_close
+             and emitted[-1] in stops
+             and st.think_tokens >= 64
+@@ -465,9 +548,12 @@ def apply_think_guard(r, emitted: list[int], enabled_override: bool | None = Non
+                 budget_hit = True
+ 
+         # 3. Multi-scale repetition check inside <think>
+-        rep_reason = st.win.push_and_check(emitted, mode="think")
++        # Longer requests typically spend more tokens developing the same ideas. Raise
++        # repetition thresholds gradually from 1x at 8K output tokens to 2x at 24K.
++        scale = 1.0 + min(1.0, max(0, max_tok - 8192) / 16384)
++        rep_reason = st.win.push_and_check(emitted, mode="think", prompt=r.prompt_ids, scale=scale)
+ 
+-        if budget_hit or rep_reason is not None:
++        if (_BUDGET_ENABLED and budget_hit) or rep_reason is not None:
+             out = list(emitted)
+             if emitted[-1] not in stops or not st.forced_close:
+                 out[-1] = _CLOSE_ID
+@@ -487,7 +573,8 @@ def apply_think_guard(r, emitted: list[int], enabled_override: bool | None = Non
+     # Visible phase: rescue immediate empty EOS right after a forced budget close
+     if not ignore_eos and emitted[-1] in stops:
+         if (
+-            st.forced_close
++            _POST_CLOSE_EOS_ENABLED
++            and st.forced_close
+             and not st.rescued_post_close
+             and st.vis_tokens + len(emitted) <= 8
+             and (max_tok == 0 or (max_tok - out_len) >= 64)
+@@ -508,6 +595,7 @@ def apply_think_guard(r, emitted: list[int], enabled_override: bool | None = Non
+             eos_id = int(stops[0]) if stops else _EOS_ID
+             out = list(emitted)
+             out[-1] = eos_id
++            r.guard_stop_at = out_len
+             st.stopped = True
+             _log(r, f"type=visible_rep ctx={ctx} stopped visible repetition loop on {rep_reason} at out_len={out_len}")
+             return out

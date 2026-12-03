@@ -150,6 +150,10 @@ RUN git apply /opt/patches/0028-qsa-empty-split-merge.patch \
 RUN git apply /opt/patches/0029-think-close-line-state.patch \
     && .venv/bin/python /opt/patches/test_0029_think_close.py
 
+# 0030: keep structured copies intact and expose visible repetition stops.
+RUN git apply /opt/patches/0030-think-guard-replays.patch \
+    && .venv/bin/python /opt/patches/test_0030_think_guard.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \

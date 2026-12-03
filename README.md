@@ -229,6 +229,29 @@ Thinking is on by default, as on the model card. A request turns it off with
 `chat_template_kwargs.enable_thinking: false`. Reasoning comes back in `reasoning_content`. Any `model` id works.
 Anthropic-style `image` blocks with a base64 source work too.
 
+When the think guard ends a visible repetition loop, OpenAI-compatible streaming and non-streaming responses
+report `finish_reason: "repetition"`. The Messages API reports `stop_reason: "repetition"`. Both are Hibana
+extensions. A guard that closes only the thinking block lets generation continue. The final reason describes how
+the answer itself ended.
+
+The guard distinguishes shared-prefix lines with different text from identical-line loops. In thinking,
+the long low-novelty detector starts at 512 tokens and repetition checks can allow a contiguous restatement
+of the prompt. Thinking repetition thresholds and that minimum scale from 1× at an 8,192-token output limit to
+2× at 24,576 tokens. The total output cap and thinking budget still apply. These changes apply when
+`HIBANA_THINK_GUARD=1` and speculative decoding runs.
+
+Set any of these detector switches to `0` to disable it. Each defaults to `1`.
+
+- `HIBANA_TG_LONG_LOWNOV_ENABLED` and `HIBANA_TG_LONG_HARD_ENABLED` control long n-gram checks.
+- `HIBANA_TG_SHORT_LOWNOV_ENABLED` and `HIBANA_TG_SHORT_HARD_ENABLED` control short n-gram checks.
+- `HIBANA_TG_PERIODIC_ENABLED` controls exact periodicity in thinking and visible prose.
+- `HIBANA_TG_CODE_LONG_ENABLED` and `HIBANA_TG_CODE_PERIODIC_ENABLED` control fenced code checks.
+- `HIBANA_TG_BUDGET_ENABLED`, `HIBANA_TG_PREMATURE_EOS_ENABLED` and `HIBANA_TG_POST_CLOSE_EOS_ENABLED` control
+  the hard thinking budget and the two EOS rescues, respectively.
+
+Set `HIBANA_TG_LONG_THINK_MIN_TOKENS` to change the 512-token base minimum. Compose forwards these variables.
+The soft closing bias is controlled separately by `HIBANA_THINK_SOFT_BIAS` in the engine.
+
 ## What this repo adds to dedene's recipe
 
 | | dedene's recipe | This recipe |
@@ -369,7 +392,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v35` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v36` | Engine image tag |
 
 ## Quality and limits
 
