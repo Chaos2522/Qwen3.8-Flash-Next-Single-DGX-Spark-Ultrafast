@@ -229,6 +229,20 @@ Thinking is on by default, as on the model card. A request turns it off with
 `chat_template_kwargs.enable_thinking: false`. Reasoning comes back in `reasoning_content`. Any `model` id works.
 Anthropic-style `image` blocks with a base64 source work too.
 
+For `POST /v1/chat/completions`:
+
+| Request setting | Effect |
+| --- | --- |
+| `max_tokens`, `max_completion_tokens`, `sampling_params.max_new_tokens` | Caps total generated tokens, including reasoning and answer. The first non-null setting in this order wins. With the guard enabled and an output cap of at least 64, the default thinking budget is 75% of that cap, with a 32-token minimum and 24,576-token ceiling. The guard can wait for a boundary, up to 48 tokens, within the output cap. |
+| `thinking_budget` | HTTP 400 at the top level, in `chat_template_kwargs`, or in `sampling_params`. Use the total output cap above. |
+| `reasoning_effort` | Adjusts template instructions. `low` asks for brief reasoning, `medium` uses the model template's ordinary instructions, and `high`, `xhigh`, and `max` select `xhigh` for more careful reasoning. Effort does not set a token cap. |
+| `chat_template_kwargs.reasoning_effort` | Passes the value directly to the model template and takes precedence over the top-level effort. |
+| `chat_template_kwargs.enable_thinking` | Set to `false` to start generation outside the thinking block. |
+
+`POST /v1/messages` uses `max_tokens`, honors `thinking.type` as the thinking switch, and accepts
+`output_config.effort` for template instructions. The legacy Anthropic `thinking.budget_tokens` value
+does not set a token cap. `POST /v1/responses` returns HTTP 404.
+
 When the think guard ends a visible repetition loop, OpenAI-compatible streaming and non-streaming responses
 report `finish_reason: "repetition"`. The Messages API reports `stop_reason: "repetition"`. Both are Hibana
 extensions. A guard that closes only the thinking block lets generation continue. The final reason describes how
@@ -392,7 +406,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v36` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v37` | Engine image tag |
 
 ## Quality and limits
 

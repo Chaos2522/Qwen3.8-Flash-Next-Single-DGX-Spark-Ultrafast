@@ -154,6 +154,10 @@ RUN git apply /opt/patches/0029-think-close-line-state.patch \
 RUN git apply /opt/patches/0030-think-guard-replays.patch \
     && .venv/bin/python /opt/patches/test_0030_think_guard.py
 
+# 0031: reject the unsupported thinking_budget request field.
+RUN git apply /opt/patches/0031-reject-thinking-budget.patch \
+    && .venv/bin/python /opt/patches/test_0031_thinking_budget.py
+
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
 RUN hibana --help >/dev/null \

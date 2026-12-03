@@ -1,0 +1,29 @@
+diff --git a/hibana/api/validation.py b/hibana/api/validation.py
+index d1d0407..bdb0ce3 100644
+--- a/hibana/api/validation.py
++++ b/hibana/api/validation.py
+@@ -65,8 +65,16 @@ def _configured_sampling_defaults() -> dict[str, float]:
+     return settings
+ 
+ 
++def _reject_thinking_budget(body: dict) -> None:
++    for section in (body, body.get("chat_template_kwargs"), body.get("sampling_params")):
++        if isinstance(section, dict) and "thinking_budget" in section:
++            raise InvalidRequest("thinking_budget is unsupported; use max_tokens to limit total output "
++                                 "(reasoning and answer)")
++
++
+ def _sampling_from(body: dict, max_default: int = 512, *,
+                    default_temperature: float = 0.0, default_top_p: float = 0.95) -> SamplingParams:
++    _reject_thinking_budget(body)
+     sp = body.get("sampling_params")
+     if sp is None:
+         sp = {}
+@@ -124,6 +132,7 @@ def _template_kwargs(body: dict) -> tuple[dict, bool]:
+     A client effort level (OpenAI `reasoning_effort`, Anthropic
+     `output_config.effort`) selects the template's reasoning effort unless
+     chat_template_kwargs sets it; unknown levels keep the template default."""
++    _reject_thinking_budget(body)
+     kwargs = dict(body.get("chat_template_kwargs") or {})
+     config = body.get("output_config")
+     effort = body.get("reasoning_effort") or (config.get("effort") if isinstance(config, dict) else None)
