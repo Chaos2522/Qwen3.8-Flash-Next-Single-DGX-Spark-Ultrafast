@@ -394,7 +394,7 @@ Put overrides in `.env` (see `.env.example`).
 | `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
 | `DEFAULT_TEMPERATURE` | unset | Optional default for omitted temperature. Use a finite value of 0 or higher. Explicit request values win, including 0 |
 | `DEFAULT_TOP_P` | unset | Optional default for omitted top-p. Use a number in (0, 1]. Explicit request values win |
-| `SMOOTH_STREAMING` | `0` | `1` makes a scheduler step yield after one prefill chunk while exactly one request decodes and one prefills. Halves the longest visible pause in a mixed load; solo decode is unchanged |
+| `SMOOTH_STREAMING` | `0` | `1` yields to active decode after one step while the same single request prefills. See [Several clients at once](#several-clients-at-once). |
 | `SPEC_STEP_COST` | profile value | Draft-step cost the adaptive depth policy charges per extra draft position. Higher values draft fewer positions. At 48K the effect depends on the text produced, so measure your own traffic before changing it |
 | `HIBANA_THINK_GUARD` | profile's | `1` enables the repetition guard, `0` disables it. Fast v1.1 tuning enables it |
 | `HIBANA_MOE_PAIR_BF16_ROWS` | `1024` | Flash-Next switches to BF16 expert pairs and disables shared-expert overlap at this row count. Set `256` to reproduce patch 0023's model-layer behavior. The W3 wide kernel dispatches at 256 rows with either setting. |
@@ -416,7 +416,7 @@ Put overrides in `.env` (see `.env.example`).
 | `CONTEXT` | `262144` | Largest prompt plus output per request |
 | `SSD` / `SSD_GIB` | `on` / `100` | Prefix cache tier on the NVMe, in `DATA_DIR/ssd` |
 | `HOST_FLOOR_GIB` | `12` | Memory left for everything else; Hibana's memory guard stops the server below half of it |
-| `SMOOTH_STREAMING` | `0` | Set to `1` to shorten streaming pauses when one long prompt arrives during decode. Keeps the full prefill chunk size and does not change solo decode. Mixed-load throughput may vary. |
+| `SMOOTH_STREAMING` | `0` | Optional cadence for overlapping decode and one prefill. Speed gains for the [three-client workload](#several-clients-at-once) are untested. |
 | `HOST` / `PORT` | `0.0.0.0` / `8888` | Listen address |
 | `LOG_REQUESTS` | `1` | One JSON line per HTTP request on stdout. Set `0` to turn request logs off |
 | `LOG_IGNORE` | empty | Extra comma-separated paths to skip (on top of `/health`, `/ready`, `/metrics`) |
@@ -424,6 +424,19 @@ Put overrides in `.env` (see `.env.example`).
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
 | `HIBANA_IMAGE` | `hibana-flashnext-vision:v15-cloud-close-v3` | Engine image tag |
+
+### Several clients at once
+
+When another client sends a very long prompt, an active stream can pause between decode steps. Under the
+default cadence, `Scheduler.step()` can run two prefill steps before decoding again, with up to 4,096
+prompt tokens per prefill step on Flash-Next. A large uncached prompt can repeatedly take those slots
+while other requests are producing tokens. This happened on v1.4.0 and the v1.5.0 candidate, with
+thinking on and off. [Issue #38 diagnosis](https://github.com/prestonlogan/Qwen3.8-Flash-Next-Single-DGX-Spark-Ultrafast/issues/38#issuecomment-7370703265)
+
+`SMOOTH_STREAMING=1` yields to active decoding after one prefill step if the same single request is still
+prefilling. It keeps the prefill token budget and retains the second step if another prompt is admitted.
+The option defaults to off. The one-prefill, one-stream test measured pause length. Decode speed and
+throughput gains are untested for the three-client workload in #38.
 
 ## Quality and limits
 
