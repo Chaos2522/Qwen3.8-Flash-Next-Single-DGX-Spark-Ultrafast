@@ -56,3 +56,17 @@ The pinned public tool-eval-bench checkout is
 [`a53ff61de`](https://github.com/SeraphimSerapis/tool-eval-bench/tree/a53ff61def131b2a41693e8ce3645b3bd173c65d).
 The retests write `summary.json`, incremental result files and per-server logs under the output directory.
 All runtimes are estimates for a reserved Spark. Historical builds can spend additional time compiling kernels.
+
+### CPU tokenizer replays for #34 and #43
+
+Use a Python environment with the patched Hibana on its import path and `pytest` installed. Download only the
+tokenizer from the pinned RadixArk snapshot, or point the test at an existing copy of that snapshot's
+`tokenizer.json`. No weights or GPU are needed.
+
+```bash
+mkdir -p /tmp/flashnext-tokenizer
+curl -fL https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/resolve/7b719225242aacd3dbd3f9407468c2ee9a9d2594/tokenizer.json \
+  -o /tmp/flashnext-tokenizer/tokenizer.json
+QWEN_FLASHNEXT_TOKENIZER_DIR=/tmp/flashnext-tokenizer \
+  python -m pytest -q patches/test_0033_tokenizer_guard.py
+```

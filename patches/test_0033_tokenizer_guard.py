@@ -117,3 +117,26 @@ def test_contiguous_prose_loop_still_closes_thinking(tokenizer, family, copied):
     module = detector(family)
     result = reasoning_replay(module, tokenizer, unit * 40, prompt, chunk=1, limit=4096)
     assert result.output_ids[-1] == guard._CLOSE_ID
+
+
+@pytest.mark.parametrize("chunk", [1, 4, 8])
+def test_shared_prefix_url_copy_and_identical_line_loop(tokenizer, chunk, monkeypatch):
+    # The 31-token-line reproduction in the #34 diagnosis used this host and path.
+    base = f"https://{'a' * 40}.com/{'b' * 32}/{'c' * 32}/item"
+    lines = [f"{base}{i:02d}.txt\n" for i in range(1, 51)]
+    answer = "".join(lines)
+    prompt = tokenizer.encode("Copy these URLs verbatim, one URL per line:\n" + answer)
+    expected = tokenizer.encode(answer) + [guard._EOS_ID]
+    module = detector("SHORT_LOWNOV")
+    window_type = module["_PhaseWindow"]
+    with monkeypatch.context() as legacy:
+        legacy.setattr(window_type, "_copied_span", lambda *_: False)
+        legacy.setattr(window_type, "_distinct_lines", lambda *_: False)
+        unprotected = window_type().push_and_check(expected[:-1], mode="prose")
+    assert unprotected == "short_lownov_n10_k7"
+    for guard_module in (module, vars(guard)):
+        assert replay(guard_module, expected, prompt, chunk=chunk).output_ids == expected
+        loop = tokenizer.encode(lines[0] * 50)
+        result = replay(guard_module, loop, prompt, chunk=chunk)
+        assert result.finished and result.output_ids[-1] == guard._EOS_ID
+        assert len(result.output_ids) < len(loop)
