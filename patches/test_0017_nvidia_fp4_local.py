@@ -130,4 +130,30 @@ assert is_csf_experts({"p.experts.0.down_proj.weight_scale.nvfp4_csf_fixed": Non
 assert len(nvfp4_expert_names("p", 2, csf=False)) == 2 * 3 * 4
 assert len(nvfp4_expert_names("p", 2, csf=True)) == 2 * 3 * 5
 
+# 6. FastSafetensorsReader parallel pread + page-cache drop lifecycle
+from hibana.weights.fast_io import get_fast_reader
+import types as _types
+
+with tempfile.TemporaryDirectory() as td:
+    snap = Path(td)
+    shard = snap / "tensors" / "model-00001-of-00001.safetensors"
+    shard.parent.mkdir(parents=True, exist_ok=True)
+    payload_u8 = bytes(range(64))
+    payload_f32 = struct.pack("<f", 3.5)
+    header = json.dumps({
+        "t.u8": {"dtype": "U8", "shape": [8, 8], "data_offsets": [0, 64]},
+        "t.f32": {"dtype": "F32", "shape": [], "data_offsets": [64, 68]},
+    }).encode()
+    shard.write_bytes(struct.pack("<Q", len(header)) + header + payload_u8 + payload_f32)
+    fake_w = _types.SimpleNamespace(
+        snap=snap,
+        _map={"t.u8": "tensors/model-00001-of-00001.safetensors", "t.f32": "tensors/model-00001-of-00001.safetensors"},
+    )
+    fio = get_fast_reader(fake_w)
+    dst = torch.empty((8, 8), dtype=torch.uint8)
+    fio.read_tensor_into("t.u8", dst.data_ptr(), 64)
+    assert dst.reshape(-1).tolist() == list(range(64))
+    assert abs(fio.read_scalar_f32("t.f32") - 3.5) < 1e-6
+    fio.close(drop_page_cache=True)
+
 print("0017-nvidia-fp4-local: ok")
