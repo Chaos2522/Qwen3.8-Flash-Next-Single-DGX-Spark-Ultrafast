@@ -1,0 +1,339 @@
+diff --git a/hibana/engine/spec.py b/hibana/engine/spec.py
+index 9814db5..02ba7bc 100644
+--- a/hibana/engine/spec.py
++++ b/hibana/engine/spec.py
+@@ -466,7 +466,7 @@ class SpecDecoder:
+         y = batch.proposal.tokens
+         logits, z_flat = st["logits"], st["argmax"][:n]  # logits packed: [rows, V]
+         nl, decode = getattr(self.ex, "_think_nl", None), getattr(self.ex, "_think_decode", None)
+-        think_active = nl is not None and any(think_close.think_open(r, decode) for r in reqs)
++        think_active = nl is not None
+         if batch.sampled or any(r.grammar is not None for r in reqs) or think_active:
+             logits = logits.index_select(0, st["unpack"][:n])  # the rows they read, unpacked: [b * width, V]
+             constrained = self._constrain(batch, logits)
+diff --git a/hibana/engine/think_close.py b/hibana/engine/think_close.py
+index 31fdf84..c602795 100644
+--- a/hibana/engine/think_close.py
++++ b/hibana/engine/think_close.py
+@@ -15,45 +15,85 @@ import torch
+ 
+ from hibana.engine.think_guard import _CLOSE_ID as CLOSE_ID, _OPEN_ID as OPEN_ID
+ 
+-# The turn-ending stop tokens (im_end, endoftext): never legal inside thinking.
+-# Masking only the close id routes quote-intent into EOS, which the think
+-# guard's premature-EOS rescue then converts into a forced early close.
++TOOL_OPEN_ID = 248058   # <tool_call>
++TOOL_CLOSE_ID = 248059  # </tool_call>
++
++# The turn-ending stop tokens (im_end, endoftext): never legal inside thinking,
++# unclosed <tool_call>, unclosed ``` fences, or unclosed inline `...` backticks.
+ EOS_IDS = (248046, 248044)
++_BT_HAS_NL_DEV = None
++_BT_TAIL_DEV = None
++_FENCE_MID_DEV = None
++_SOL_ALL_WS_DEV = None
++_SOL_TAIL_WS_DEV = None
+ 
+ 
+ def install(ex, tok) -> None:
+     """Attach the ends-in-newline and fence-count tables plus a decode fn to the
+     executor (`ex`). `tok` is the api SnapshotTokenizer."""
+     vocab = tok._tok.get_vocab(with_added_tokens=True)
+-    size = max(vocab.values()) + 1
++    # Cover full model logit width (Flash-Next: 248,320 vs 248,077 tokenizer entries)
++    size = max(max(vocab.values()) + 1, int(getattr(getattr(ex, "target", None), "vocab_size", 0) or 0))
+     table = torch.zeros(size, dtype=torch.bool)
+-    global _FENCE_HOST, _BT_HOST, _DQ_HOST
+-    _FENCE_HOST = [0] * size
+-    _BT_HOST = [(0, 0, 0)] * size  # (has newline, backticks in whole token, backticks after its last newline)
++    global _FENCE_HOST, _BT_HOST, _DQ_HOST, _BT_HAS_NL_DEV, _BT_TAIL_DEV
++    global _FENCE_MID_DEV, _SOL_ALL_WS_DEV, _SOL_TAIL_WS_DEV
++    _FENCE_HOST = [(0, 0, 0, 0, 0)] * size  # (f_sol, f_mid, has_nl, all_ws, tail_ws)
++    _BT_HOST = [(0, 0, 0)] * size  # (has newline, inline ` count, inline ` count after last newline)
+     _DQ_HOST = [(0, 0, 0)] * size  # same for double quotes
+     fence = torch.zeros(size, dtype=torch.int32)
++    fence_mid = torch.zeros(size, dtype=torch.bool)
++    sol_all_ws = torch.zeros(size, dtype=torch.bool)
++    sol_tail_ws = torch.zeros(size, dtype=torch.bool)
+     bt = torch.zeros(size, dtype=torch.int32)
++    bt_has_nl = torch.zeros(size, dtype=torch.bool)
++    bt_tail = torch.zeros(size, dtype=torch.int32)
+     dq = torch.zeros(size, dtype=torch.int32)
+     for surface, i in vocab.items():
+         if surface.endswith("Ċ") or surface.endswith("\n"):
+             table[i] = True
+-        n = surface.count("```")
+-        if n:
+-            _FENCE_HOST[i] = n
+-            fence[i] = n
++        clean = surface.replace("Ċ", "\n").replace("Ġ", " ").replace("ĉ", "\t")
++        lines = clean.split("\n")
++        f_mid = sum(1 for ln in lines[1:] if ln.lstrip(" \t").startswith("```")) & 1
++        f_sol = (f_mid + (1 if lines[0].lstrip(" \t").startswith("```") else 0)) & 1
++        c_has_nl = 1 if len(lines) > 1 else 0
++        c_all_ws = 1 if (len(clean) > 0 and clean.strip(" \t") == "") else 0
++        c_tail_ws = 1 if lines[-1].strip(" \t") == "" else 0
++        _FENCE_HOST[i] = (f_sol, f_mid, c_has_nl, c_all_ws, c_tail_ws)
++        if f_sol:
++            fence[i] = f_sol
++        if f_mid:
++            fence_mid[i] = True
++        if c_all_ws:
++            sol_all_ws[i] = True
++        if c_tail_ws:
++            sol_tail_ws[i] = True
+         nl_at = max(surface.rfind("Ċ"), surface.rfind("\n"))
+         tail = surface[nl_at + 1:] if nl_at >= 0 else surface
+-        if "`" in surface:
+-            _BT_HOST[i] = (1 if nl_at >= 0 else 0, surface.count("`"), tail.count("`"))
+-            bt[i] = surface.count("`")
+-        if '"' in surface:
+-            _DQ_HOST[i] = (1 if nl_at >= 0 else 0, surface.count('"'), tail.count('"'))
+-            dq[i] = surface.count('"')
++        has_nl = 1 if nl_at >= 0 else 0
++        if has_nl:
++            bt_has_nl[i] = True
++        # Strip triple-backtick fences from inline backtick counts so closing ``` immediately allows EOS.
++        s_nofence = surface.replace("```", "")
++        t_nofence = tail.replace("```", "")
++        bt_full, bt_after = min(s_nofence.count("`"), 255), min(t_nofence.count("`"), 255)
++        if has_nl or bt_full:
++            _BT_HOST[i] = (has_nl, bt_full, bt_after)
++            bt[i] = bt_full
++            bt_tail[i] = bt_after
++        dq_full, dq_after = min(surface.count('"'), 255), min(tail.count('"'), 255)
++        if has_nl or dq_full:
++            _DQ_HOST[i] = (has_nl, dq_full, dq_after)
++            dq[i] = dq_full
+     ex._think_nl = table.to(ex.device)
+     ex._think_fence = fence.to(ex.device)
+     ex._think_bt = bt.to(ex.device)
+     ex._think_dq = dq.to(ex.device)
+     ex._think_decode = lambda ids: tok.decode(ids, skip_special_tokens=True)
++    _BT_HAS_NL_DEV = bt_has_nl.to(ex.device)
++    _BT_TAIL_DEV = bt_tail.to(ex.device)
++    _FENCE_MID_DEV = fence_mid.to(ex.device)
++    _SOL_ALL_WS_DEV = sol_all_ws.to(ex.device)
++    _SOL_TAIL_WS_DEV = sol_tail_ws.to(ex.device)
+ 
+ 
+ _FENCE_HOST: list[int] = []  # "```" count per token id, set by install
+@@ -90,13 +130,31 @@ def _detect(r, decode) -> bool:
+ 
+ 
+ def note(r, token: int) -> None:
+-    """Track thinking state from each emitted token (Request.push)."""
++    """Track thinking, tool-call, fence, and inline-backtick state from each emitted token."""
+     if token == CLOSE_ID:
+         r._think_open = False
+-    elif token == OPEN_ID and len(getattr(r, "output_ids", ())) <= 1:
++        # Visible response starts with clean fence/quote/tool/start-of-line state after </think>.
++        r._fence_par = 0
++        r._at_sol = 1
++        r._line_bt = 0
++        r._line_dq = 0
++        r._in_tool_call = 0
++        return
++    if token == OPEN_ID and len(getattr(r, "output_ids", ())) <= 1:
+         r._think_open = True
+-    if _FENCE_HOST and token < len(_FENCE_HOST) and _FENCE_HOST[token]:
+-        r._fence_par = (getattr(r, "_fence_par", 0) + _FENCE_HOST[token]) & 1
++        r._at_sol = 1
++        return
++    if token == TOOL_OPEN_ID:
++        r._in_tool_call = 1
++    elif token == TOOL_CLOSE_ID:
++        r._in_tool_call = 0
++    if _FENCE_HOST and token < len(_FENCE_HOST):
++        f_sol, f_mid, c_has_nl, c_all_ws, c_tail_ws = _FENCE_HOST[token]
++        at_sol = getattr(r, "_at_sol", 1)
++        df = f_sol if at_sol else f_mid
++        if df:
++            r._fence_par = (getattr(r, "_fence_par", 0) + df) & 1
++        r._at_sol = c_tail_ws if c_has_nl else (at_sol & c_all_ws)
+     # Inline code span and quote parity on the current line: a token with a
+     # newline starts a new line at its tail, else counts accumulate.
+     if _BT_HOST and token < len(_BT_HOST):
+@@ -106,6 +164,11 @@ def note(r, token: int) -> None:
+         r._line_dq = (tail if nl else getattr(r, "_line_dq", 0) + full) & 1
+ 
+ 
++def tool_open(r) -> int:
++    """Whether the request is inside an unclosed <tool_call>...</tool_call> block."""
++    return getattr(r, "_in_tool_call", 0)
++
++
+ def fence_par(r) -> int:
+     """Whether the reasoning text so far has an odd count of ``` fences."""
+     return getattr(r, "_fence_par", 0)
+@@ -122,73 +185,113 @@ def _flags(requests, decode) -> list[bool] | None:
+ 
+ 
+ def verify(logits, requests, drafts, prev, nl, decode=None, fence=None, bt=None, dq=None) -> bool:
+-    """Mask CLOSE_ID in verify logits [b * s, V] where a real close cannot
+-    happen. `drafts` [b, k] are the round's proposals (s = k + 1); `prev` [b * s]
+-    is each row's input token, the token the row's prediction follows. Rows past
+-    a drafted close are already out of thinking. A close is legal only after a
+-    newline-ending token outside an open code fence. Returns True when applied."""
++    """Mask CLOSE_ID where a thinking close is illegal, and mask EOS_IDS inside
++    thinking, inside unclosed <tool_call>...</tool_call>, inside unclosed ```
++    fences, and inside unclosed inline `...` single-backtick spans."""
+     if nl is None or CLOSE_ID >= logits.shape[-1]:
+         return False
+-    flags = _flags(requests, decode)
+-    if flags is None:
+-        return False
+     device = logits.device
+-    committed = torch.tensor(flags, dtype=torch.bool, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-    saw = (drafts == CLOSE_ID).to(torch.int64).cumsum(1)  # [b, k] closes through each draft
+-    before = torch.nn.functional.pad(saw, (1, 0))  # [b, k + 1]: closes in drafts[:, :j]
+-    open_rows = committed.unsqueeze(1) & (before == 0)  # [b, s]
+-    prev_t = prev.to(device, non_blocking=True) if prev.device != device else prev
+-    legal = nl[prev_t]  # [b * s]: newline-ending previous token
+-    if fence is not None:
+-        parity = torch.tensor([fence_par(r) for r in requests], dtype=torch.int32,
+-                              pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-        fc = fence[drafts].to(torch.int32).cumsum(1)  # [b, k] fence count through each draft
+-        fc = torch.nn.functional.pad(fc, (1, 0))  # [b, k + 1]: count in drafts[:, :j]
+-        inside = ((parity.unsqueeze(1) + fc) % 2).reshape(-1).bool()  # [b * s]
+-        legal = legal & ~inside
+-    if bt is not None and dq is not None:
+-        # Backtick and double-quote parity on the current line: committed state
+-        # plus a cumulative count over the drafts (newline resets inside the
+-        # block are not re-tracked; the abuse line has none).
+-        line_host = [[*line_state(r)] for r in requests]
+-        lp = torch.tensor(line_host, dtype=torch.int32, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-        for bit, tab in ((0, bt), (1, dq)):
+-            cc = tab[drafts].to(torch.int32).cumsum(1)
+-            cc = torch.nn.functional.pad(cc, (1, 0))
+-            odd = ((lp[:, bit].unsqueeze(1) + cc) % 2).reshape(-1).bool()
+-            legal = legal & ~odd
+-    cond = open_rows.reshape(-1) & ~legal
+-    logits[:, CLOSE_ID].masked_fill_(cond, float("-inf"))
+-    open_flat = open_rows.reshape(-1)
++    pin = device.type == "cuda"
++    b, k = drafts.shape
++    s = k + 1
++    think_flags = [think_open(r, decode) for r in requests]
++    any_think = any(think_flags)
++    committed = torch.tensor(think_flags, dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++    saw_close = (drafts == CLOSE_ID).to(torch.int64).cumsum(1)
++    before_close = torch.nn.functional.pad(saw_close, (1, 0))
++    open_rows = committed.unsqueeze(1) & (before_close == 0)  # [b, s]
++
++    # Track line-start ``` fence parity across drafts (reset on drafted CLOSE_ID)
++    fence_open = torch.zeros((b, s), dtype=torch.bool, device=device)
++    if fence is not None and _FENCE_MID_DEV is not None and _SOL_ALL_WS_DEV is not None and _SOL_TAIL_WS_DEV is not None and _BT_HAS_NL_DEV is not None:
++        cur_f = torch.tensor([bool(fence_par(r)) for r in requests], dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++        cur_sol = torch.tensor([bool(getattr(r, "_at_sol", 1)) for r in requests], dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++        f_mid_dev = _FENCE_MID_DEV if _FENCE_MID_DEV.device == device else _FENCE_MID_DEV.to(device)
++        all_ws_dev = _SOL_ALL_WS_DEV if _SOL_ALL_WS_DEV.device == device else _SOL_ALL_WS_DEV.to(device)
++        tail_ws_dev = _SOL_TAIL_WS_DEV if _SOL_TAIL_WS_DEV.device == device else _SOL_TAIL_WS_DEV.to(device)
++        has_nl_dev = _BT_HAS_NL_DEV if _BT_HAS_NL_DEV.device == device else _BT_HAS_NL_DEV.to(device)
++        fence_open[:, 0] = cur_f
++        for j in range(k):
++            dj = drafts[:, j]
++            df = torch.where(cur_sol, (fence[dj] & 1).bool(), f_mid_dev[dj])
++            next_f = cur_f ^ df
++            next_sol = torch.where(has_nl_dev[dj], tail_ws_dev[dj], cur_sol & all_ws_dev[dj])
++            is_close = (dj == CLOSE_ID)
++            cur_f = torch.where(is_close, torch.zeros_like(cur_f), next_f)
++            cur_sol = torch.where(is_close, torch.ones_like(cur_sol), next_sol)
++            fence_open[:, j + 1] = cur_f
++
++    # Mask </think> when thinking is open and close is illegal
++    # (Issue #30 fix: legal only after newline-ending token outside ``` fence; fresh line has even quote parity)
++    if any_think:
++        prev_t = prev.to(device, non_blocking=True) if prev.device != device else prev
++        legal = nl[prev_t] & ~fence_open.reshape(-1)
++        cond = open_rows.reshape(-1) & ~legal
++        logits[:, CLOSE_ID].masked_fill_(cond, float("-inf"))
++
++    # Track <tool_call>...</tool_call> across drafts
++    tool_open_rows = torch.zeros((b, s), dtype=torch.bool, device=device)
++    cur_t = torch.tensor([bool(tool_open(r)) for r in requests], dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++    tool_open_rows[:, 0] = cur_t
++    for j in range(k):
++        dj = drafts[:, j]
++        cur_t = torch.where(
++            dj == TOOL_OPEN_ID,
++            torch.ones_like(cur_t),
++            torch.where((dj == TOOL_CLOSE_ID) | (dj == CLOSE_ID), torch.zeros_like(cur_t), cur_t),
++        )
++        tool_open_rows[:, j + 1] = cur_t
++
++    # Track inline single-backtick parity on current line across drafts (with newline + CLOSE_ID reset)
++    bt_open_rows = torch.zeros((b, s), dtype=torch.bool, device=device)
++    if bt is not None and _BT_HAS_NL_DEV is not None and _BT_TAIL_DEV is not None:
++        cur_b = torch.tensor([bool(line_state(r)[0]) for r in requests], dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++        bt_open_rows[:, 0] = cur_b
++        has_nl_dev = _BT_HAS_NL_DEV if _BT_HAS_NL_DEV.device == device else _BT_HAS_NL_DEV.to(device)
++        bt_tail_dev = _BT_TAIL_DEV if _BT_TAIL_DEV.device == device else _BT_TAIL_DEV.to(device)
++        for j in range(k):
++            dj = drafts[:, j]
++            next_b = torch.where(has_nl_dev[dj], (bt_tail_dev[dj] & 1).bool(), cur_b ^ ((bt[dj] & 1).bool()))
++            cur_b = torch.where(dj == CLOSE_ID, torch.zeros_like(cur_b), next_b)
++            bt_open_rows[:, j + 1] = cur_b
++
++    eos_block = (open_rows | tool_open_rows | fence_open | bt_open_rows).reshape(-1)
+     for eos in EOS_IDS:
+         if eos < logits.shape[-1]:
+-            logits[:, eos].masked_fill_(open_flat, float("-inf"))
++            logits[:, eos].masked_fill_(eos_block, float("-inf"))
+     return True
+ 
+ 
+ def sample(logits, requests, prev_ids, nl, decode=None, fence_par_flags=None) -> bool:
+-    """Mask CLOSE_ID in logits [b, V] for one position per request; `prev_ids`
+-    are the host-side tokens each prediction follows (last output or prompt id).
+-    `fence_par_flags` are the requests' fence parities (1: inside an open fence)."""
++    """Mask CLOSE_ID inside thinking and EOS_IDS inside thinking, tool calls,
++    open ``` code fences, or open inline `...` single-backtick spans."""
+     if nl is None or CLOSE_ID >= logits.shape[-1]:
+         return False
+-    flags = _flags(requests, decode)
+-    if flags is None:
+-        return False
+     device = logits.device
+-    committed = torch.tensor(flags, dtype=torch.bool, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-    prev_t = torch.tensor(list(prev_ids), dtype=torch.int64, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-    legal = nl[prev_t]
+-    if fence_par_flags is not None:
+-        inside = torch.tensor(fence_par_flags, dtype=torch.bool, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-        legal = legal & ~inside
+-    line_host = [[*line_state(r)] for r in requests]
+-    if any(any(row) for row in line_host):
+-        lp = torch.tensor(line_host, dtype=torch.bool, pin_memory=device.type == "cuda").to(device, non_blocking=True)
+-        legal = legal & ~lp.any(1)
+-    cond = committed & ~legal
+-    logits[:, CLOSE_ID].masked_fill_(cond, float("-inf"))
+-    for eos in EOS_IDS:
+-        if eos < logits.shape[-1]:
+-            logits[:, eos].masked_fill_(committed, float("-inf"))
++    pin = device.type == "cuda"
++    think_flags = [think_open(r, decode) for r in requests]
++    f_flags = [bool(x) for x in fence_par_flags] if fence_par_flags is not None else [bool(fence_par(r)) for r in requests]
++    t_flags = [bool(tool_open(r)) for r in requests]
++    bt_flags = [bool(line_state(r)[0]) for r in requests]
++
++    any_think = any(think_flags)
++    eos_flags = [a or b or c or d for a, b, c, d in zip(think_flags, t_flags, f_flags, bt_flags)]
++    if not any_think and not any(eos_flags):
++        return False
++
++    if any_think:
++        committed = torch.tensor(think_flags, dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++        prev_t = torch.tensor(list(prev_ids), dtype=torch.int64, pin_memory=pin).to(device, non_blocking=True)
++        legal = nl[prev_t]
++        if any(f_flags):
++            inside = torch.tensor(f_flags, dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++            legal = legal & ~inside
++        cond = committed & ~legal
++        logits[:, CLOSE_ID].masked_fill_(cond, float("-inf"))
++
++    if any(eos_flags):
++        eos_mask = torch.tensor(eos_flags, dtype=torch.bool, pin_memory=pin).to(device, non_blocking=True)
++        for eos in EOS_IDS:
++            if eos < logits.shape[-1]:
++                logits[:, eos].masked_fill_(eos_mask, float("-inf"))
+     return True

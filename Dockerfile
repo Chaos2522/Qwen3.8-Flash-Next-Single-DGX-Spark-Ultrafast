@@ -91,6 +91,13 @@ RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
 RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
     && grep -q 'HIBANA_GDN_CONV_OVERLAP' hibana/model/flashnext/gdn.py \
     && .venv/bin/python -m compileall -q hibana/model/flashnext/gdn.py
+# 0017: fix Issue #30 (think_close newline reset + full vocab_size tables), restrict ``` fence tracking to line starts,
+# and guard visible EOS inside unclosed <tool_call>, code fences, and inline backtick spans.
+RUN git apply /opt/patches/0017-think-close-fence-and-eos-guard.patch \
+    && grep -q '_SOL_ALL_WS_DEV' hibana/engine/think_close.py \
+    && grep -q 'TOOL_OPEN_ID' hibana/engine/think_close.py \
+    && .venv/bin/python /opt/patches/test_0017_think_close_guard.py \
+    && .venv/bin/python -m compileall -q hibana/engine/think_close.py hibana/engine/spec.py
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.
