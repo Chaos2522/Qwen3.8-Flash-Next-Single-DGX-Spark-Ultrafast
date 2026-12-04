@@ -1,28 +1,62 @@
 diff --git a/hibana/engine/think_guard.py b/hibana/engine/think_guard.py
-index 074730e..66333c6 100644
+index 074730e..5d2e971 100644
 --- a/hibana/engine/think_guard.py
 +++ b/hibana/engine/think_guard.py
-@@ -113,7 +113,7 @@ _CODE_PERIODIC_P1_REPS = int(os.environ.get("HIBANA_TG_CODE_PERIODIC_P1_REPS", "
-
-
+@@ -112,8 +112,12 @@ _CODE_PERIODIC_REPS = int(os.environ.get("HIBANA_TG_CODE_PERIODIC_REPS", "12"))
+ _CODE_PERIODIC_P1_REPS = int(os.environ.get("HIBANA_TG_CODE_PERIODIC_P1_REPS", "64"))
+ 
+ 
++# Edge tokens a prompt quote may merge with nearby text (#43).
++_PROMPT_EDGE = int(os.environ.get("HIBANA_TG_PROMPT_EDGE_TOKENS", "2"))
++
++
  class _PhaseWindow:
 -    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ")
 +    __slots__ = ("buf", "pos", "long_occ", "short_occ", "code_occ", "prompt_grams")
-
+ 
      def __init__(self) -> None:
          self.buf: list[int] = []
-@@ -121,6 +121,7 @@ class _PhaseWindow:
+@@ -121,6 +125,7 @@ class _PhaseWindow:
          self.long_occ: dict[tuple[int, ...], collections.deque[int]] = {}
          self.short_occ: dict[tuple[int, ...], collections.deque[int]] = {}
          self.code_occ: dict[tuple[int, ...], collections.deque[int]] = {}
 +        self.prompt_grams: dict[tuple[int, ...], bool] = {}
-
+ 
      def _novelty_ratio(self, tail_len: int = 256) -> float:
          tail = self.buf[-tail_len:]
-@@ -190,6 +191,32 @@ class _PhaseWindow:
+@@ -190,6 +195,61 @@ class _PhaseWindow:
          return False
-
-
+ 
+ 
++    def _copied_core(self, source: list[int] | tuple, gram: tuple[int, ...]) -> bool:
++        # A quote's first and last tokens can merge with the text around it in the
++        # reasoning (".\nThink", "print?\n"), so the exact n-gram is absent from the
++        # prompt. Accept a match once up to _PROMPT_EDGE edge tokens are trimmed.
++        n = len(gram)
++        for lead in range(_PROMPT_EDGE + 1):
++            for tail in range(_PROMPT_EDGE + 1 - lead):
++                core = gram[lead:n - tail]
++                if self._contains(source, core):
++                    return True
++        return False
++
++    @staticmethod
++    def _contains(source: list[int] | tuple, seq: tuple[int, ...]) -> bool:
++        length = len(seq)
++        if not seq or length > len(source):
++            return False
++        start, end = 0, len(source) - length + 1
++        first = seq[0]
++        while start < end:
++            try:
++                at = source.index(first, start, end)
++            except ValueError:
++                return False
++            if tuple(source[at:at + length]) == seq:
++                return True
++            start = at + 1
++        return False
++
 +    def _long_loop(self, source: list[int] | tuple, gram: tuple[int, ...],
 +                   occurrences: collections.deque[int], required: int, is_think: bool) -> bool:
 +        n = len(gram)
@@ -30,7 +64,7 @@ index 074730e..66333c6 100644
 +            if gram not in self.prompt_grams:
 +                # Look up only candidates at the trigger threshold and reuse the result
 +                # while the gram is in the window. Long prompts need no upfront index.
-+                self.prompt_grams[gram] = self._copied_span(source, n)
++                self.prompt_grams[gram] = self._copied_core(source, gram)
 +            if self.prompt_grams[gram]:
 +                # Separate quotes of the same request span are not loop evidence.
 +                # A contiguous cycle can still loop even when seeded by the prompt.
@@ -52,7 +86,7 @@ index 074730e..66333c6 100644
      def push_and_check(self, tokens: list[int], mode: str, copy_source: list[int] | tuple = (),
                         scale: float = 1.0) -> str | None:
          if not tokens:
-@@ -236,10 +263,12 @@ class _PhaseWindow:
+@@ -236,10 +296,12 @@ class _PhaseWindow:
                          reason = None
                          if _LONG_HARD_ENABLED and cnt >= long_hard_k:
                              reason = f"long_n{long_n}_k{cnt}"
@@ -64,13 +98,13 @@ index 074730e..66333c6 100644
 +                            required = long_k
 +                        if reason and self._long_loop(copy_source, gram, dq, required, is_think):
                              triggered = reason
-
+ 
              if (_SHORT_HARD_ENABLED or _SHORT_LOWNOV_ENABLED) and blen >= _SHORT_N:
-@@ -272,6 +301,7 @@ class _PhaseWindow:
+@@ -272,6 +334,7 @@ class _PhaseWindow:
              lcut = self.pos - _LONG_WIN
              scut = self.pos - short_win
              self.long_occ = {k: v for k, v in self.long_occ.items() if v and v[-1] >= lcut}
 +            self.prompt_grams = {gram: copied for gram, copied in self.prompt_grams.items() if gram in self.long_occ}
              self.short_occ = {k: v for k, v in self.short_occ.items() if v and v[-1] >= scut}
-
+ 
          if _PERIODIC_ENABLED and triggered is None and self.pos >= 64:

@@ -69,6 +69,18 @@ for family in ("LONG_HARD", "LONG_LOWNOV"):
         assert replay(module, echoes, thinking, limit=4096, chunk=chunk).output_ids[-1] == guard._CLOSE_ID
         assert replay(module, echoes, quote + thinking, limit=4096, chunk=chunk).output_ids == echoes
 
+# The real tokenizer merges a quote's first and last tokens with the text around it
+# (".\nThink", "print?\n"), so the repeated n-grams at the quote edges are not exact
+# prompt copies. Up to HIBANA_TG_PROMPT_EDGE_TOKENS trimmed edge tokens still match.
+merged = list(range(3000, 4550)) + [
+    token for i in range(6) for token in [6000 + i, 8000, *quote[1:-1], 8001, 7000 + i]
+]
+for family in ("LONG_HARD", "LONG_LOWNOV"):
+    for chunk in (1, 4, 8):
+        assert replay(detector(family), merged, quote + thinking, limit=4096, chunk=chunk).output_ids == merged
+        strict = detector(family, HIBANA_TG_PROMPT_EDGE_TOKENS="0")
+        assert replay(strict, merged, quote + thinking, limit=4096, chunk=chunk).output_ids[-1] == guard._CLOSE_ID
+
 # #33: a longer requested generation has more tolerance, while an ongoing loop still closes thinking.
 low = replay(detector("LONG_LOWNOV"), cycle * 30, thinking, limit=8192)
 high = replay(detector("LONG_LOWNOV"), cycle * 30, thinking, limit=24576)
