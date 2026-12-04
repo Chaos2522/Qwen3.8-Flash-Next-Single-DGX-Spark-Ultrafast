@@ -130,9 +130,11 @@ assert is_csf_experts({"p.experts.0.down_proj.weight_scale.nvfp4_csf_fixed": Non
 assert len(nvfp4_expert_names("p", 2, csf=False)) == 2 * 3 * 4
 assert len(nvfp4_expert_names("p", 2, csf=True)) == 2 * 3 * 5
 
-# 6. FastSafetensorsReader parallel pread + page-cache drop lifecycle
+# 6. FastSafetensorsReader parallel pread + SnapshotWeights.get() / close(keep_fast=...) lifecycle
 from hibana.weights.fast_io import get_fast_reader
-import types as _types
+from hibana.weights.safetensors import SnapshotWeights
+from hibana.model.flashnext.moe import read_nvfp4_csf_experts_cpu, upload_nvfp4_csf_experts  # noqa: F401
+from hibana.kernels.mxfp8_gemv_cuda import mxfp8_tc_cuda  # noqa: F401
 
 with tempfile.TemporaryDirectory() as td:
     snap = Path(td)
@@ -140,20 +142,39 @@ with tempfile.TemporaryDirectory() as td:
     shard.parent.mkdir(parents=True, exist_ok=True)
     payload_u8 = bytes(range(64))
     payload_f32 = struct.pack("<f", 3.5)
+    bf16_ref = torch.tensor([1.0, -2.5, 0.25, 4.0], dtype=torch.bfloat16)
+    payload_bf16 = bf16_ref.view(torch.uint16).numpy().tobytes()
     header = json.dumps({
         "t.u8": {"dtype": "U8", "shape": [8, 8], "data_offsets": [0, 64]},
         "t.f32": {"dtype": "F32", "shape": [], "data_offsets": [64, 68]},
+        "t.bf16": {"dtype": "BF16", "shape": [4], "data_offsets": [68, 76]},
     }).encode()
-    shard.write_bytes(struct.pack("<Q", len(header)) + header + payload_u8 + payload_f32)
-    fake_w = _types.SimpleNamespace(
-        snap=snap,
-        _map={"t.u8": "tensors/model-00001-of-00001.safetensors", "t.f32": "tensors/model-00001-of-00001.safetensors"},
-    )
-    fio = get_fast_reader(fake_w)
+    shard.write_bytes(struct.pack("<Q", len(header)) + header + payload_u8 + payload_f32 + payload_bf16)
+    (snap / "model.safetensors.index.json").write_text(json.dumps({
+        "weight_map": {
+            "t.u8": "tensors/model-00001-of-00001.safetensors",
+            "t.f32": "tensors/model-00001-of-00001.safetensors",
+            "t.bf16": "tensors/model-00001-of-00001.safetensors",
+        },
+    }))
+    w = SnapshotWeights(snap)
+    fio = get_fast_reader(w)
     dst = torch.empty((8, 8), dtype=torch.uint8)
     fio.read_tensor_into("t.u8", dst.data_ptr(), 64)
     assert dst.reshape(-1).tolist() == list(range(64))
     assert abs(fio.read_scalar_f32("t.f32") - 3.5) < 1e-6
-    fio.close(drop_page_cache=True)
+    assert torch.equal(w.get("t.bf16"), bf16_ref)
+    assert torch.equal(w.get("t.u8"), dst)
+    w.close(keep_fast=True)
+    assert getattr(w, "_fast_io", None) is fio
+    assert torch.equal(w.get("t.bf16"), bf16_ref)
+    w.close()
+    assert getattr(w, "_fast_io", None) is None
+
+# 7. Verify portable CUDA arch guards in Blackwell MXFP8 TC & NVFP4 MTP kernels
+mxfp8_src = (Path(hibana.kernels.mxfp8_gemv_cuda.__file__).parent / "csrc" / "mxfp8_gemv.cu").read_text()
+assert "kind::mxf8f6f4" in mxfp8_src and "__CUDA_ARCH__ >= 1200" in mxfp8_src
+mtp_src = (Path(hibana.kernels.nvfp4_w4a16_moe.__file__).parent / "csrc" / "nvfp4_w4a16_moe.cu").read_text()
+assert "__nv_cvt_fp4x2_to_halfraw2" in mtp_src and "__CUDA_ARCH__ >= 1000" in mtp_src
 
 print("0017-nvidia-fp4-local: ok")

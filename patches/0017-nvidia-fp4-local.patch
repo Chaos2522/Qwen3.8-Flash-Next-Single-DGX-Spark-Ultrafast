@@ -427,18 +427,23 @@ index 0000000..a128e42
 +}
 diff --git a/hibana/kernels/csrc/mxfp8_gemv.cu b/hibana/kernels/csrc/mxfp8_gemv.cu
 new file mode 100644
-index 0000000..9ec34ed
+index 0000000..6e71e08
 --- /dev/null
 +++ b/hibana/kernels/csrc/mxfp8_gemv.cu
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,538 @@
 +// SPDX-License-Identifier: Apache-2.0
-+// Small-M (M <= 4) MXFP8 GEMV for SM120/SM121 decode (v2b).
++// Small-M MXFP8 Linear kernels for SM120/SM121 (Blackwell GB10) + portable GEMV fallback.
 +//
-+// Dynamic shared memory (exact M*K + M*G*4 bytes for high SM occupancy), pre-decoded FP32
-+// UE8M0 activation scales, converged k_base loop with even-lane-only w_scale_swiz loads
-+// broadcast via warp shuffle (2x fewer global scale reads, safe for K % 512 != 0), and
-+// branchless UE8M0 scale application.
-+// Supports optional fused activation on x: 0=NONE, 1=SILU, 2=SILU_MUL (input [M, 2K]).
++// 1. mxfp8_tc_linear (M <= 32, N % 8 == 0, K % 128 == 0, SM120+/SM121+):
++//    Fused BF16 (+ optional SiLU / SiLU_MUL) -> MXFP8 E4M3 + UE8M0 quantize followed by a
++//    Blackwell hardware block-scaled Tensor Core skinny-M GEMM using
++//    `mma.sync.aligned.m16n8k32.row.col.kind::mxf8f6f4.block_scale.scale_vec::1X.f32.e4m3.e4m3.f32.ue8m0`.
++//    Reads CUTLASS-swizzled UE8M0 scales directly (one uint32_t load per 128 K-elements),
++//    transposes 64-byte coalesced uint4 weight loads in-register across 4-lane quads (4 XOR shuffles),
++//    and reduces in-block split-K via shared memory (zero global workspace, 100% CUDA-Graph safe).
++//
++// 2. mxfp8_gemv (M <= 4, K <= 8192, K % 32 == 0):
++//    Portable dynamic-SMEM CUDA GEMV fallback for shapes not divisible by 128 or pre-SM120 GPUs.
 +
 +#include <cuda_bf16.h>
 +#include <cuda_fp8.h>
@@ -451,6 +456,251 @@ index 0000000..9ec34ed
 +
 +constexpr uint32_t kMaxM = 4;
 +constexpr uint32_t kMaxK = 8192;
++
++__device__ __forceinline__ uint32_t swizzle_offset(uint32_t r, uint32_t g, uint32_t g_pad_div4) {
++  return (((r >> 7) * g_pad_div4 + (g >> 2)) << 9) |
++         ((r & 31u) << 4) |
++         (((r & 127u) >> 5) << 2) |
++         (g & 3u);
++}
++
++// ---------- Path 1: SM120/SM121 Hardware MXFP8 Tensor Core Skinny-M GEMM (M <= 32) ----------
++
++template <int kAct>
++__global__ void __launch_bounds__(128) mxfp8_quantize_fast_kernel(
++    uint8_t* __restrict__ x_q,
++    uint8_t* __restrict__ x_sf,
++    const __nv_bfloat16* __restrict__ x,
++    const uint32_t M,
++    const uint32_t K,
++    const uint32_t G) {
++  const uint32_t grp = blockIdx.x * 4u + (threadIdx.x >> 5);
++  const uint32_t lane = threadIdx.x & 31u;
++  if (grp >= M * G) return;
++  const uint32_t m = grp / G;
++  const uint32_t g = grp % G;
++  const uint32_t k = (g << 5) + lane;
++
++  float xv;
++  if constexpr (kAct == 0) {
++    xv = __bfloat162float(x[static_cast<size_t>(m) * K + k]);
++  } else if constexpr (kAct == 1) {
++    const float v = __bfloat162float(x[static_cast<size_t>(m) * K + k]);
++    xv = __bfloat162float(__float2bfloat16(v / (1.0f + __expf(-v))));
++  } else {
++    const size_t base = static_cast<size_t>(m) * (2 * K);
++    const float gv = __bfloat162float(x[base + k]);
++    const float uv = __bfloat162float(x[base + K + k]);
++    xv = __bfloat162float(__float2bfloat16((gv / (1.0f + __expf(-gv))) * uv));
++  }
++
++  float amax = fabsf(xv);
++#pragma unroll
++  for (int off = 16; off > 0; off >>= 1) {
++    amax = fmaxf(amax, __shfl_xor_sync(0xffffffff, amax, off));
++  }
++  uint32_t e = 0u;
++  float inv_s = 0.0f;
++  const float r = amax * (1.0f / 448.0f);
++  if (r > 0.0f) {
++    const uint32_t bits = __float_as_uint(r);
++    e = (bits + 0x7FFFFFu) >> 23;
++    if (e > 254u) e = 254u;
++    if (e == 0u) e = 1u;
++    inv_s = (e <= 253u) ? __uint_as_float((254u - e) << 23) : (1.0f / __uint_as_float(e << 23));
++  }
++  const float qf = fminf(fmaxf(xv * inv_s, -448.0f), 448.0f);
++  x_q[static_cast<size_t>(m) * K + k] = static_cast<uint8_t>(__nv_cvt_float_to_fp8(qf, __NV_SATFINITE, __NV_E4M3));
++  if (lane == 0u) {
++    x_sf[static_cast<size_t>(m) * G + g] = static_cast<uint8_t>(e);
++  }
++}
++
++__device__ __forceinline__ void transpose_quad_u4(
++    const uint4 wv, const uint32_t t,
++    uint32_t& o0, uint32_t& o1, uint32_t& o2, uint32_t& o3) {
++  const uint32_t p1 = (t & 1u) ? wv.x : wv.y;
++  const uint32_t p2 = (t & 1u) ? wv.z : wv.w;
++  const uint32_t r1 = __shfl_xor_sync(0xffffffff, p1, 1);
++  const uint32_t r2 = __shfl_xor_sync(0xffffffff, p2, 1);
++  const uint32_t a0 = (t & 1u) ? r1 : wv.x;
++  const uint32_t a1 = (t & 1u) ? wv.y : r1;
++  const uint32_t a2 = (t & 1u) ? r2 : wv.z;
++  const uint32_t a3 = (t & 1u) ? wv.w : r2;
++  const uint32_t q0 = (t & 2u) ? a0 : a2;
++  const uint32_t q1 = (t & 2u) ? a1 : a3;
++  const uint32_t s0 = __shfl_xor_sync(0xffffffff, q0, 2);
++  const uint32_t s1 = __shfl_xor_sync(0xffffffff, q1, 2);
++  o0 = (t & 2u) ? s0 : a0;
++  o1 = (t & 2u) ? s1 : a1;
++  o2 = (t & 2u) ? a2 : s0;
++  o3 = (t & 2u) ? a3 : s1;
++}
++
++template <int kByteId>
++__device__ __forceinline__ void mma_mxfp8_m16n8k32(
++    float (&d)[4],
++    const uint32_t a0, const uint32_t a1, const uint32_t a2, const uint32_t a3,
++    const uint32_t b0, const uint32_t b1,
++    const uint32_t sa, const uint32_t sb) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
++  asm volatile(
++    "mma.sync.aligned.m16n8k32.row.col.kind::mxf8f6f4.block_scale.scale_vec::1X.f32.e4m3.e4m3.f32.ue8m0 "
++    "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, "
++    "%10, {%12, 0}, %11, {%12, 0};\n"
++    : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
++    : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(sa), "r"(sb), "n"(kByteId));
++#endif
++}
++
++template <int kMTiles, int kNTiles, int kKWarps>
++__global__ void __launch_bounds__(kKWarps * 32) mxfp8_tc_skinny_kernel(
++    __nv_bfloat16* __restrict__ out,
++    const uint8_t* __restrict__ x_q,
++    const uint8_t* __restrict__ x_sf,
++    const uint8_t* __restrict__ w,
++    const uint8_t* __restrict__ w_scale_swiz,
++    const uint32_t M,
++    const uint32_t N,
++    const uint32_t K,
++    const uint32_t g_pad_div4) {
++  const uint32_t n_block = blockIdx.x * (kNTiles * 8u);
++  if (n_block >= N) return;
++
++  const uint32_t warp = threadIdx.x >> 5;
++  const uint32_t lane = threadIdx.x & 31u;
++  const uint32_t g = lane >> 2;
++  const uint32_t t = lane & 3u;
++  const uint32_t G = K >> 5;
++
++  float acc[kMTiles][kNTiles][4];
++#pragma unroll
++  for (int mt = 0; mt < kMTiles; ++mt)
++#pragma unroll
++    for (int nt = 0; nt < kNTiles; ++nt) {
++      acc[mt][nt][0] = 0.f; acc[mt][nt][1] = 0.f; acc[mt][nt][2] = 0.f; acc[mt][nt][3] = 0.f;
++    }
++
++  const uint8_t* w_ptr[kNTiles];
++#pragma unroll
++  for (int nt = 0; nt < kNTiles; ++nt) {
++    w_ptr[nt] = w + static_cast<size_t>(n_block + nt * 8u + g) * K;
++  }
++
++  bool ok0[kMTiles], ok1[kMTiles], ok_sc[kMTiles];
++  const uint8_t* x_r0[kMTiles];
++  const uint8_t* x_r1[kMTiles];
++  const uint8_t* xs_r[kMTiles];
++#pragma unroll
++  for (int mt = 0; mt < kMTiles; ++mt) {
++    const uint32_t r0 = mt * 16u + g;
++    const uint32_t r1 = r0 + 8u;
++    ok0[mt] = r0 < M;
++    ok1[mt] = r1 < M;
++    x_r0[mt] = x_q + static_cast<size_t>(ok0[mt] ? r0 : 0u) * K;
++    x_r1[mt] = x_q + static_cast<size_t>(ok1[mt] ? r1 : 0u) * K;
++    const uint32_t r_sc = mt * 16u + g + (t == 1u ? 8u : 0u);
++    ok_sc[mt] = (t <= 1u) && (r_sc < M);
++    xs_r[mt] = x_sf + static_cast<size_t>(ok_sc[mt] ? r_sc : 0u) * G;
++  }
++
++  const uint32_t k_step = kKWarps * 128u;
++  uint32_t k = warp * 128u;
++  if (k < K) {
++    uint4 wlo_cur[kNTiles], whi_cur[kNTiles];
++    uint32_t sb_cur[kNTiles];
++    const uint32_t kg0 = k >> 5;
++#pragma unroll
++    for (int nt = 0; nt < kNTiles; ++nt) {
++      wlo_cur[nt] = __ldcs(reinterpret_cast<const uint4*>(w_ptr[nt] + k + t * 16u));
++      whi_cur[nt] = __ldcs(reinterpret_cast<const uint4*>(w_ptr[nt] + k + 64u + t * 16u));
++      sb_cur[nt] = (t == 0u)
++          ? *reinterpret_cast<const uint32_t*>(w_scale_swiz + swizzle_offset(n_block + nt * 8u + g, kg0, g_pad_div4))
++          : 0x7f7f7f7fu;
++    }
++
++    for (; k < K; k += k_step) {
++      const uint32_t kn = k + k_step;
++      uint4 wlo_nxt[kNTiles], whi_nxt[kNTiles];
++      uint32_t sb_nxt[kNTiles];
++      if (kn < K) {
++        const uint32_t kgn = kn >> 5;
++#pragma unroll
++        for (int nt = 0; nt < kNTiles; ++nt) {
++          wlo_nxt[nt] = __ldcs(reinterpret_cast<const uint4*>(w_ptr[nt] + kn + t * 16u));
++          whi_nxt[nt] = __ldcs(reinterpret_cast<const uint4*>(w_ptr[nt] + kn + 64u + t * 16u));
++          sb_nxt[nt] = (t == 0u)
++              ? *reinterpret_cast<const uint32_t*>(w_scale_swiz + swizzle_offset(n_block + nt * 8u + g, kgn, g_pad_div4))
++              : 0x7f7f7f7fu;
++        }
++      }
++
++      const uint32_t kg = k >> 5;
++      uint32_t sa[kMTiles];
++#pragma unroll
++      for (int mt = 0; mt < kMTiles; ++mt) {
++        sa[mt] = ok_sc[mt] ? *reinterpret_cast<const uint32_t*>(xs_r[mt] + kg) : 0x7f7f7f7fu;
++      }
++
++      uint32_t a0[kMTiles][4], a1[kMTiles][4], a2[kMTiles][4], a3[kMTiles][4];
++#pragma unroll
++      for (int mt = 0; mt < kMTiles; ++mt) {
++#pragma unroll
++        for (int s = 0; s < 4; ++s) {
++          const uint32_t ks = k + s * 32u;
++          a0[mt][s] = ok0[mt] ? __ldg(reinterpret_cast<const uint32_t*>(x_r0[mt] + ks + t * 4u)) : 0u;
++          a1[mt][s] = ok1[mt] ? __ldg(reinterpret_cast<const uint32_t*>(x_r1[mt] + ks + t * 4u)) : 0u;
++          a2[mt][s] = ok0[mt] ? __ldg(reinterpret_cast<const uint32_t*>(x_r0[mt] + ks + 16u + t * 4u)) : 0u;
++          a3[mt][s] = ok1[mt] ? __ldg(reinterpret_cast<const uint32_t*>(x_r1[mt] + ks + 16u + t * 4u)) : 0u;
++        }
++      }
++
++#pragma unroll
++      for (int nt = 0; nt < kNTiles; ++nt) {
++        uint32_t b00, b01, b10, b11, b20, b21, b30, b31;
++        transpose_quad_u4(wlo_cur[nt], t, b00, b01, b10, b11);
++        transpose_quad_u4(whi_cur[nt], t, b20, b21, b30, b31);
++#pragma unroll
++        for (int mt = 0; mt < kMTiles; ++mt) {
++          mma_mxfp8_m16n8k32<0>(acc[mt][nt], a0[mt][0], a1[mt][0], a2[mt][0], a3[mt][0], b00, b01, sa[mt], sb_cur[nt]);
++          mma_mxfp8_m16n8k32<1>(acc[mt][nt], a0[mt][1], a1[mt][1], a2[mt][1], a3[mt][1], b10, b11, sa[mt], sb_cur[nt]);
++          mma_mxfp8_m16n8k32<2>(acc[mt][nt], a0[mt][2], a1[mt][2], a2[mt][2], a3[mt][2], b20, b21, sa[mt], sb_cur[nt]);
++          mma_mxfp8_m16n8k32<3>(acc[mt][nt], a0[mt][3], a1[mt][3], a2[mt][3], a3[mt][3], b30, b31, sa[mt], sb_cur[nt]);
++        }
++        wlo_cur[nt] = wlo_nxt[nt];
++        whi_cur[nt] = whi_nxt[nt];
++        sb_cur[nt] = sb_nxt[nt];
++      }
++    }
++  }
++
++  constexpr uint32_t kMMax = kMTiles * 16u;
++  constexpr uint32_t kNMax = kNTiles * 8u;
++  __shared__ float smem[kKWarps][kMMax][kNMax];
++#pragma unroll
++  for (int mt = 0; mt < kMTiles; ++mt) {
++#pragma unroll
++    for (int nt = 0; nt < kNTiles; ++nt) {
++      smem[warp][mt * 16u + g][nt * 8u + 2u * t] = acc[mt][nt][0];
++      smem[warp][mt * 16u + g][nt * 8u + 2u * t + 1u] = acc[mt][nt][1];
++      smem[warp][mt * 16u + g + 8u][nt * 8u + 2u * t] = acc[mt][nt][2];
++      smem[warp][mt * 16u + g + 8u][nt * 8u + 2u * t + 1u] = acc[mt][nt][3];
++    }
++  }
++  __syncthreads();
++
++  const uint32_t total = M * kNMax;
++  for (uint32_t idx = threadIdx.x; idx < total; idx += kKWarps * 32u) {
++    const uint32_t m = idx / kNMax;
++    const uint32_t nc = idx % kNMax;
++    float sum = 0.f;
++#pragma unroll
++    for (int w_i = 0; w_i < kKWarps; ++w_i) sum += smem[w_i][m][nc];
++    out[static_cast<size_t>(m) * N + n_block + nc] = __float2bfloat16(sum);
++  }
++}
++
++// ---------- Path 2: Portable Dynamic-SMEM MXFP8 GEMV Fallback (M <= 4) ----------
 +
 +__device__ __forceinline__ float dot16(const float4 wv, const float4 xv) {
 +  const __nv_fp8x2_e4m3* w2 = reinterpret_cast<const __nv_fp8x2_e4m3*>(&wv);
@@ -466,13 +716,6 @@ index 0000000..9ec34ed
 +  return acc;
 +}
 +
-+__device__ __forceinline__ uint32_t swizzle_offset(uint32_t r, uint32_t g, uint32_t g_pad_div4) {
-+  return (((r >> 7) * g_pad_div4 + (g >> 2)) << 9) |
-+         ((r & 31u) << 4) |
-+         (((r & 127u) >> 5) << 2) |
-+         (g & 3u);
-+}
-+
 +template <uint32_t kRows, uint32_t kNumWarps, uint32_t M, int kAct>
 +__global__ void __launch_bounds__(kNumWarps * 32) mxfp8_gemv_kernel(
 +    __nv_bfloat16* __restrict__ out,
@@ -484,14 +727,13 @@ index 0000000..9ec34ed
 +    const uint32_t g_pad_div4) {
 +  extern __shared__ uint8_t smem[];
 +  const uint32_t G = K >> 5;
-+  uint8_t* sx = smem;                                       // M * K bytes (16B aligned)
-+  float* sx_sc_f = reinterpret_cast<float*>(smem + M * K);  // M * G floats
++  uint8_t* sx = smem;
++  float* sx_sc_f = reinterpret_cast<float*>(smem + M * K);
 +
 +  const uint32_t tid = threadIdx.x;
 +  const uint32_t warp = tid >> 5;
 +  const uint32_t lane = tid & 31u;
 +
-+  // Phase 1: per-32-group dynamic MXFP8 quantization into dynamic shared memory (1 warp per group).
 +  const uint32_t total_groups = M * G;
 +  for (uint32_t grp = warp; grp < total_groups; grp += kNumWarps) {
 +    const uint32_t m = grp / G;
@@ -502,12 +744,12 @@ index 0000000..9ec34ed
 +      xv = __bfloat162float(x[static_cast<size_t>(m) * K + k]);
 +    } else if constexpr (kAct == 1) {
 +      const float v = __bfloat162float(x[static_cast<size_t>(m) * K + k]);
-+      xv = v / (1.0f + __expf(-v));
++      xv = __bfloat162float(__float2bfloat16(v / (1.0f + __expf(-v))));
 +    } else {
 +      const size_t base = static_cast<size_t>(m) * (2 * K);
 +      const float gv = __bfloat162float(x[base + k]);
 +      const float uv = __bfloat162float(x[base + K + k]);
-+      xv = (gv / (1.0f + __expf(-gv))) * uv;
++      xv = __bfloat162float(__float2bfloat16((gv / (1.0f + __expf(-gv))) * uv));
 +    }
 +    float amax = fabsf(xv);
 +#pragma unroll
@@ -532,7 +774,6 @@ index 0000000..9ec34ed
 +  }
 +  __syncthreads();
 +
-+  // Phase 2: coalesced 16-byte GEMV with converged half-scale loads and branchless UE8M0 scaling.
 +  const uint32_t r0 = (blockIdx.x * kNumWarps + warp) * kRows;
 +  if (r0 >= N) return;
 +
@@ -563,14 +804,17 @@ index 0000000..9ec34ed
 +    for (uint32_t r = 0; r < kRows; ++r) {
 +      const uint32_t row = r0 + r;
 +      if (row < N) {
-+        uint32_t wsc_u = (valid && is_even) ? static_cast<uint32_t>(w_scale_swiz[swizzle_offset(row, g, g_pad_div4)]) : 0u;
++        uint32_t wsc_u = 0u;
++        if (valid && is_even) {
++          wsc_u = static_cast<uint32_t>(w_scale_swiz[swizzle_offset(row, g, g_pad_div4)]);
++        }
 +        wsc_u = __shfl_sync(0xffffffff, wsc_u, even_lane);
 +        if (valid) {
 +          const float4 wv = __ldcs(reinterpret_cast<const float4*>(w + static_cast<size_t>(row) * K + k));
 +          const float wsc_f = __uint_as_float(wsc_u << 23);
 +#pragma unroll
 +          for (uint32_t m = 0; m < M; ++m) {
-+            acc[r][m] = fmaf(dot16(wv, xv[m]) * wsc_f, xsc_f[m], acc[r][m]);
++            acc[r][m] = fmaf(dot16(wv, xv[m]), wsc_f * xsc_f[m], acc[r][m]);
 +          }
 +        }
 +      }
@@ -579,100 +823,175 @@ index 0000000..9ec34ed
 +
 +#pragma unroll
 +  for (uint32_t r = 0; r < kRows; ++r) {
++    const uint32_t row = r0 + r;
++    if (row < N) {
 +#pragma unroll
-+    for (uint32_t m = 0; m < M; ++m) {
++      for (uint32_t m = 0; m < M; ++m) {
++        float v = acc[r][m];
 +#pragma unroll
-+      for (int off = 16; off > 0; off >>= 1) {
-+        acc[r][m] += __shfl_down_sync(0xffffffff, acc[r][m], off);
-+      }
-+    }
-+  }
-+
-+  if (lane == 0u) {
-+#pragma unroll
-+    for (uint32_t r = 0; r < kRows; ++r) {
-+      const uint32_t row = r0 + r;
-+      if (row < N) {
-+#pragma unroll
-+        for (uint32_t m = 0; m < M; ++m) {
-+          out[static_cast<size_t>(m) * N + row] = __float2bfloat16(acc[r][m]);
++        for (int off = 16; off > 0; off >>= 1) {
++          v += __shfl_down_sync(0xffffffff, v, off);
++        }
++        if (lane == 0u) {
++          out[static_cast<size_t>(m) * N + row] = __float2bfloat16(v);
 +        }
 +      }
 +    }
 +  }
 +}
 +
-+template <uint32_t kRows, uint32_t kNumWarps, uint32_t M, int kAct>
-+void launch_mxfp8(torch::Tensor out, torch::Tensor x, torch::Tensor w, torch::Tensor w_scale_swiz,
-+                  uint32_t N, uint32_t K, uint32_t g_pad_div4) {
-+  constexpr uint32_t rows_per_block = kRows * kNumWarps;
-+  const uint32_t blocks = (N + rows_per_block - 1) / rows_per_block;
-+  const uint32_t G = K >> 5;
-+  const size_t smem_bytes = static_cast<size_t>(M) * K + static_cast<size_t>(M) * G * sizeof(float);
-+  mxfp8_gemv_kernel<kRows, kNumWarps, M, kAct><<<blocks, kNumWarps * 32, smem_bytes, c10::cuda::getCurrentCUDAStream()>>>(
-+      reinterpret_cast<__nv_bfloat16*>(out.data_ptr()),
-+      reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
-+      static_cast<const uint8_t*>(w.data_ptr()),
-+      static_cast<const uint8_t*>(w_scale_swiz.data_ptr()),
-+      N, K, g_pad_div4);
++template <uint32_t M, int kAct>
++void launch_gemv_act(
++    __nv_bfloat16* out, const __nv_bfloat16* x, const uint8_t* w, const uint8_t* w_scale_swiz,
++    uint32_t N, uint32_t K, uint32_t g_pad_div4, size_t smem_bytes, cudaStream_t stream) {
++  constexpr uint32_t kNumWarps = (M == 1) ? 8 : 4;
++  constexpr uint32_t kRows = 2;
++  const uint32_t blocks = (N + kNumWarps * kRows - 1) / (kNumWarps * kRows);
++  mxfp8_gemv_kernel<kRows, kNumWarps, M, kAct><<<blocks, kNumWarps * 32, smem_bytes, stream>>>(
++      out, x, w, w_scale_swiz, N, K, g_pad_div4);
 +}
 +
 +template <uint32_t M>
-+void dispatch_act(torch::Tensor out, torch::Tensor x, torch::Tensor w, torch::Tensor w_scale_swiz,
-+                  uint32_t N, uint32_t K, uint32_t g_pad_div4, int act) {
-+  const bool wide = N >= 8192;
++void dispatch_gemv_act(
++    int64_t act, __nv_bfloat16* out, const __nv_bfloat16* x, const uint8_t* w, const uint8_t* w_scale_swiz,
++    uint32_t N, uint32_t K, uint32_t g_pad_div4, size_t smem_bytes, cudaStream_t stream) {
 +  if (act == 0) {
-+    if (wide) launch_mxfp8<2, 8, M, 0>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
-+    else launch_mxfp8<1, 8, M, 0>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
++    launch_gemv_act<M, 0>(out, x, w, w_scale_swiz, N, K, g_pad_div4, smem_bytes, stream);
 +  } else if (act == 1) {
-+    if (wide) launch_mxfp8<2, 8, M, 1>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
-+    else launch_mxfp8<1, 8, M, 1>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
++    launch_gemv_act<M, 1>(out, x, w, w_scale_swiz, N, K, g_pad_div4, smem_bytes, stream);
 +  } else {
-+    if (wide) launch_mxfp8<2, 8, M, 2>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
-+    else launch_mxfp8<1, 8, M, 2>(out, x, w, w_scale_swiz, N, K, g_pad_div4);
++    launch_gemv_act<M, 2>(out, x, w, w_scale_swiz, N, K, g_pad_div4, smem_bytes, stream);
 +  }
 +}
 +
 +}  // namespace
 +
-+torch::Tensor mxfp8_gemv_cuda(torch::Tensor x, torch::Tensor w, torch::Tensor w_scale_swiz, int64_t act) {
++torch::Tensor mxfp8_tc_linear(
++    torch::Tensor x,
++    torch::Tensor w,
++    torch::Tensor w_scale_swiz,
++    int64_t act) {
 +  TORCH_CHECK(x.is_cuda() && w.is_cuda() && w_scale_swiz.is_cuda());
 +  TORCH_CHECK(x.dtype() == at::kBFloat16 && w.dtype() == at::kFloat8_e4m3fn && w_scale_swiz.dtype() == at::kByte);
 +  TORCH_CHECK(x.is_contiguous() && w.is_contiguous() && w_scale_swiz.is_contiguous());
 +  const uint32_t M = x.size(0);
 +  const uint32_t N = w.size(0);
 +  const uint32_t K = w.size(1);
-+  TORCH_CHECK(M >= 1 && M <= kMaxM, "M must be 1..4");
-+  TORCH_CHECK(K % 32 == 0 && K <= kMaxK, "K must be a multiple of 32 and <= 8192");
++  TORCH_CHECK(M >= 1 && M <= 32, "mxfp8_tc_linear requires 1 <= M <= 32");
++  TORCH_CHECK((N % 8) == 0 && (K % 128) == 0, "mxfp8_tc_linear requires N % 8 == 0 and K % 128 == 0");
 +  TORCH_CHECK(act >= 0 && act <= 2, "act must be 0, 1, or 2");
 +  TORCH_CHECK(x.size(1) == (act == 2 ? 2 * K : K), "x width mismatch");
++
 +  const uint32_t G = K >> 5;
 +  const uint32_t g_pad_div4 = (G + 3u) >> 2;
-+  auto out = torch::empty({M, N}, x.options().dtype(at::kBFloat16));
-+  switch (M) {
-+    case 1: dispatch_act<1>(out, x, w, w_scale_swiz, N, K, g_pad_div4, static_cast<int>(act)); break;
-+    case 2: dispatch_act<2>(out, x, w, w_scale_swiz, N, K, g_pad_div4, static_cast<int>(act)); break;
-+    case 3: dispatch_act<3>(out, x, w, w_scale_swiz, N, K, g_pad_div4, static_cast<int>(act)); break;
-+    case 4: dispatch_act<4>(out, x, w, w_scale_swiz, N, K, g_pad_div4, static_cast<int>(act)); break;
++  auto stream = c10::cuda::getCurrentCUDAStream();
++
++  auto x_q = torch::empty({M, K}, x.options().dtype(at::kByte));
++  auto x_sf = torch::empty({M, G}, x.options().dtype(at::kByte));
++  const uint32_t q_blocks = (M * G + 3u) >> 2;
++  if (act == 0) {
++    mxfp8_quantize_fast_kernel<0><<<q_blocks, 128, 0, stream>>>(
++        x_q.data_ptr<uint8_t>(), x_sf.data_ptr<uint8_t>(),
++        reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()), M, K, G);
++  } else if (act == 1) {
++    mxfp8_quantize_fast_kernel<1><<<q_blocks, 128, 0, stream>>>(
++        x_q.data_ptr<uint8_t>(), x_sf.data_ptr<uint8_t>(),
++        reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()), M, K, G);
++  } else {
++    mxfp8_quantize_fast_kernel<2><<<q_blocks, 128, 0, stream>>>(
++        x_q.data_ptr<uint8_t>(), x_sf.data_ptr<uint8_t>(),
++        reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()), M, K, G);
 +  }
++
++  auto out = torch::empty({M, N}, x.options().dtype(at::kBFloat16));
++  const uint32_t grid = N >> 3;  // kNTiles == 1 (8 rows/block)
++  const uint32_t k_chunks = K >> 7;
++  // Choose in-block split-K warps matching K chunks & shape:
++  //   K == 640 (5 chunks): 5 warps (zero idle warps!)
++  //   Small N (< 2560, e.g. Shared_up N=1280) or K < 1024: 4 warps (higher SM occupancy)
++  //   Large trunk projections (N >= 2560, K >= 1024): 8 warps (220-239 GB/s streaming!)
++  const uint32_t k_warps = (k_chunks == 5u) ? 5u : ((N >= 2560u && k_chunks >= 8u) ? 8u : 4u);
++
++#define LAUNCH_TC(MT, KW) \
++  mxfp8_tc_skinny_kernel<MT, 1, KW><<<grid, KW * 32, 0, stream>>>( \
++      reinterpret_cast<__nv_bfloat16*>(out.data_ptr()), \
++      x_q.data_ptr<uint8_t>(), x_sf.data_ptr<uint8_t>(), \
++      reinterpret_cast<const uint8_t*>(w.data_ptr()), \
++      w_scale_swiz.data_ptr<uint8_t>(), M, N, K, g_pad_div4)
++
++  if (M <= 16u) {
++    if (k_warps == 8u) { LAUNCH_TC(1, 8); }
++    else if (k_warps == 5u) { LAUNCH_TC(1, 5); }
++    else { LAUNCH_TC(1, 4); }
++  } else {
++    if (k_warps == 8u) { LAUNCH_TC(2, 8); }
++    else if (k_warps == 5u) { LAUNCH_TC(2, 5); }
++    else { LAUNCH_TC(2, 4); }
++  }
++#undef LAUNCH_TC
++  return out;
++}
++
++torch::Tensor mxfp8_gemv(
++    torch::Tensor x,
++    torch::Tensor w,
++    torch::Tensor w_scale_swiz,
++    int64_t act) {
++  TORCH_CHECK(x.is_cuda() && w.is_cuda() && w_scale_swiz.is_cuda());
++  TORCH_CHECK(x.dtype() == at::kBFloat16 && w.dtype() == at::kFloat8_e4m3fn && w_scale_swiz.dtype() == at::kByte);
++  TORCH_CHECK(x.is_contiguous() && w.is_contiguous() && w_scale_swiz.is_contiguous());
++  const uint32_t M = x.size(0);
++  const uint32_t N = w.size(0);
++  const uint32_t K = w.size(1);
++  TORCH_CHECK(M >= 1 && M <= kMaxM, "mxfp8_gemv requires 1 <= M <= 4");
++  TORCH_CHECK(K % 32 == 0 && K <= kMaxK, "mxfp8_gemv requires K % 32 == 0 and K <= 8192");
++  TORCH_CHECK(act >= 0 && act <= 2, "act must be 0, 1, or 2");
++  TORCH_CHECK(x.size(1) == (act == 2 ? 2 * K : K), "x width mismatch");
++
++  auto out = torch::empty({M, N}, x.options().dtype(at::kBFloat16));
++  const uint32_t G = K >> 5;
++  const uint32_t g_pad_div4 = (G + 3u) >> 2;
++  const size_t smem_bytes = static_cast<size_t>(M) * K + static_cast<size_t>(M) * G * sizeof(float);
++  auto stream = c10::cuda::getCurrentCUDAStream();
++  auto* out_p = reinterpret_cast<__nv_bfloat16*>(out.data_ptr());
++  const auto* x_p = reinterpret_cast<const __nv_bfloat16*>(x.data_ptr());
++  const auto* w_p = reinterpret_cast<const uint8_t*>(w.data_ptr());
++  const auto* s_p = w_scale_swiz.data_ptr<uint8_t>();
++
++  if (M == 1) dispatch_gemv_act<1>(act, out_p, x_p, w_p, s_p, N, K, g_pad_div4, smem_bytes, stream);
++  else if (M == 2) dispatch_gemv_act<2>(act, out_p, x_p, w_p, s_p, N, K, g_pad_div4, smem_bytes, stream);
++  else if (M == 3) dispatch_gemv_act<3>(act, out_p, x_p, w_p, s_p, N, K, g_pad_div4, smem_bytes, stream);
++  else dispatch_gemv_act<4>(act, out_p, x_p, w_p, s_p, N, K, g_pad_div4, smem_bytes, stream);
 +  return out;
 +}
 +
 +PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-+  m.def("mxfp8_gemv", &mxfp8_gemv_cuda, "small-M MXFP8 GEMV (SM120/121)",
-+        pybind11::arg("x"), pybind11::arg("w"), pybind11::arg("w_scale_swiz"), pybind11::arg("act") = 0);
++  m.def("mxfp8_tc_linear", &mxfp8_tc_linear, "SM120/SM121 hardware MXFP8 Tensor Core skinny-M linear (M <= 32)");
++  m.def("mxfp8_gemv", &mxfp8_gemv, "Portable dynamic-SMEM MXFP8 GEMV fallback (M <= 4)");
 +}
 diff --git a/hibana/kernels/csrc/nvfp4_w4a16_moe.cu b/hibana/kernels/csrc/nvfp4_w4a16_moe.cu
 new file mode 100644
-index 0000000..be09c18
+index 0000000..8d5ae56
 --- /dev/null
 +++ b/hibana/kernels/csrc/nvfp4_w4a16_moe.cu
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,216 @@
 +// SPDX-License-Identifier: Apache-2.0
-+// Fast W4A16_NVFP4 routed expert GEMV for Flash-Next MTP draft experts (zero constant-mem conflicts).
++// Fast W4A16_NVFP4 routed expert GEMV for Flash-Next MTP draft experts (v2).
++//
++// Dynamic shared memory (exact K*4 bytes for high occupancy on both up/gate K=2560 and down K=640),
++// 16-byte coalesced uint4 weight loads (32 E2M1 nibbles + 2 E4M3 scales per lane per iteration),
++// 2 output rows per warp (halves SMEM x-reload overhead), and Blackwell native hardware
++// __nv_cvt_fp4x2_to_halfraw2 E2M1 decoding with portable pre-Blackwell fallback.
 +
 +#include <cuda_bf16.h>
++#include <cuda_fp16.h>
 +#include <cuda_fp8.h>
++#if defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 12 || (__CUDACC_VER_MAJOR__ == 12 && __CUDACC_VER_MINOR__ >= 8))
++#include <cuda_fp4.h>
++#define HIBANA_HAS_CUDA_FP4_H 1
++#else
++#define HIBANA_HAS_CUDA_FP4_H 0
++#endif
 +#include <torch/extension.h>
 +#include <c10/cuda/CUDAStream.h>
 +
@@ -681,15 +1000,11 @@ index 0000000..be09c18
 +namespace {
 +
 +constexpr uint32_t kNumWarps = 8;
++constexpr uint32_t kRowsPerWarp = 2;
 +constexpr uint32_t kMaxK = 4096;
 +
-+// Branchless register-only E2M1 decode via IEEE754 FP32 bit synthesis (zero LUT/bank serialization).
-+// 4-bit code c = [sign:1 | exp:2 | mant:1]:
-+//   mag 0..7 -> 0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0
-+//   For mag >= 2 (exp >= 1): FP32 bits = (sign << 31) | ((exp + 126) << 23) | (mant << 22).
-+//   For mag == 1 (0.5):      FP32 bits = (sign << 31) | (126 << 23).
-+//   For mag == 0 (0.0):      FP32 bits = 0.
-+__device__ __forceinline__ float decode_e2m1(uint32_t c) {
++#if !(HIBANA_HAS_CUDA_FP4_H && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000)
++__device__ __forceinline__ float decode_e2m1_fallback(uint32_t c) {
 +  const uint32_t sign = (c & 8u) << 28;
 +  const uint32_t mag = c & 7u;
 +  uint32_t exp_mant;
@@ -699,6 +1014,36 @@ index 0000000..be09c18
 +    exp_mant = (mag == 1u) ? (126u << 23) : 0u;
 +  }
 +  return __uint_as_float(sign | exp_mant);
++}
++#endif
++
++__device__ __forceinline__ void fma_fp4x2(uint32_t byte_val, float xa, float xb, float& d) {
++#if HIBANA_HAS_CUDA_FP4_H && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
++  const __half2_raw hr = __nv_cvt_fp4x2_to_halfraw2(static_cast<__nv_fp4x2_storage_t>(byte_val), __NV_E2M1);
++  const float2 f = __half22float2(__half2(hr));
++  d = fmaf(f.x, xa, d);
++  d = fmaf(f.y, xb, d);
++#else
++  d = fmaf(decode_e2m1_fallback(byte_val & 15u), xa, d);
++  d = fmaf(decode_e2m1_fallback((byte_val >> 4) & 15u), xb, d);
++#endif
++}
++
++__device__ __forceinline__ float dot16_fp4(uint32_t p0, uint32_t p1, const float* sx_ptr) {
++  const float4 x0 = *reinterpret_cast<const float4*>(sx_ptr);
++  const float4 x1 = *reinterpret_cast<const float4*>(sx_ptr + 4);
++  const float4 x2 = *reinterpret_cast<const float4*>(sx_ptr + 8);
++  const float4 x3 = *reinterpret_cast<const float4*>(sx_ptr + 12);
++  float d = 0.0f;
++  fma_fp4x2(p0 & 0xFFu, x0.x, x0.y, d);
++  fma_fp4x2((p0 >> 8) & 0xFFu, x0.z, x0.w, d);
++  fma_fp4x2((p0 >> 16) & 0xFFu, x1.x, x1.y, d);
++  fma_fp4x2((p0 >> 24) & 0xFFu, x1.z, x1.w, d);
++  fma_fp4x2(p1 & 0xFFu, x2.x, x2.y, d);
++  fma_fp4x2((p1 >> 8) & 0xFFu, x2.z, x2.w, d);
++  fma_fp4x2((p1 >> 16) & 0xFFu, x3.x, x3.y, d);
++  fma_fp4x2((p1 >> 24) & 0xFFu, x3.z, x3.w, d);
++  return d;
 +}
 +
 +template <int kAct>
@@ -712,7 +1057,7 @@ index 0000000..be09c18
 +    const uint32_t N,
 +    const uint32_t K,
 +    const uint32_t x_div) {
-+  __shared__ float sx[kMaxK];
++  extern __shared__ float sx[];
 +
 +  const uint32_t r = blockIdx.x;
 +  const uint32_t tid = threadIdx.x;
@@ -735,52 +1080,63 @@ index 0000000..be09c18
 +  }
 +  __syncthreads();
 +
-+  const uint32_t row = blockIdx.y * kNumWarps + warp;
-+  if (row >= N) return;
++  const uint32_t row0 = (blockIdx.y * kNumWarps + warp) * kRowsPerWarp;
++  if (row0 >= N) return;
 +
 +  const int32_t e = idx[r];
++  const float g2_e = g2[e];
 +  const uint32_t k_half = K >> 1;
 +  const uint32_t k_grp = K >> 4;
-+  const uint8_t* w_row = w + (static_cast<size_t>(e) * N + row) * k_half;
-+  const uint8_t* s_row = s + (static_cast<size_t>(e) * N + row) * k_grp;
++  const uint32_t k_pairs = K >> 5;
 +
-+  float acc = 0.0f;
-+  for (uint32_t g = lane; g < k_grp; g += 32u) {
-+    const uint2 packed = __ldcs(reinterpret_cast<const uint2*>(w_row + (g << 3)));
-+    const __nv_fp8_e4m3 sc_fp8 = *reinterpret_cast<const __nv_fp8_e4m3*>(s_row + g);
-+    const float sc = static_cast<float>(sc_fp8);
-+    const float4 x0 = *reinterpret_cast<const float4*>(sx + (g << 4));
-+    const float4 x1 = *reinterpret_cast<const float4*>(sx + (g << 4) + 4);
-+    const float4 x2 = *reinterpret_cast<const float4*>(sx + (g << 4) + 8);
-+    const float4 x3 = *reinterpret_cast<const float4*>(sx + (g << 4) + 12);
-+    const uint32_t p0 = packed.x;
-+    const uint32_t p1 = packed.y;
-+    float d = 0.0f;
-+    d = fmaf(decode_e2m1(p0 & 15u), x0.x, d);
-+    d = fmaf(decode_e2m1((p0 >> 4) & 15u), x0.y, d);
-+    d = fmaf(decode_e2m1((p0 >> 8) & 15u), x0.z, d);
-+    d = fmaf(decode_e2m1((p0 >> 12) & 15u), x0.w, d);
-+    d = fmaf(decode_e2m1((p0 >> 16) & 15u), x1.x, d);
-+    d = fmaf(decode_e2m1((p0 >> 20) & 15u), x1.y, d);
-+    d = fmaf(decode_e2m1((p0 >> 24) & 15u), x1.z, d);
-+    d = fmaf(decode_e2m1((p0 >> 28) & 15u), x1.w, d);
-+    d = fmaf(decode_e2m1(p1 & 15u), x2.x, d);
-+    d = fmaf(decode_e2m1((p1 >> 4) & 15u), x2.y, d);
-+    d = fmaf(decode_e2m1((p1 >> 8) & 15u), x2.z, d);
-+    d = fmaf(decode_e2m1((p1 >> 12) & 15u), x2.w, d);
-+    d = fmaf(decode_e2m1((p1 >> 16) & 15u), x3.x, d);
-+    d = fmaf(decode_e2m1((p1 >> 20) & 15u), x3.y, d);
-+    d = fmaf(decode_e2m1((p1 >> 24) & 15u), x3.z, d);
-+    d = fmaf(decode_e2m1((p1 >> 28) & 15u), x3.w, d);
-+    acc = fmaf(d, sc, acc);
++  float acc[kRowsPerWarp];
++#pragma unroll
++  for (uint32_t rr = 0; rr < kRowsPerWarp; ++rr) acc[rr] = 0.0f;
++
++  // Coalesced 16-byte uint4 loads (32 E2M1 elements = 2 16-elem groups per lane per iter).
++  for (uint32_t p = lane; p < k_pairs; p += 32u) {
++    const uint32_t k_off = p << 5;
++#pragma unroll
++    for (uint32_t rr = 0; rr < kRowsPerWarp; ++rr) {
++      const uint32_t row = row0 + rr;
++      if (row < N) {
++        const uint8_t* w_row = w + (static_cast<size_t>(e) * N + row) * k_half;
++        const uint8_t* s_row = s + (static_cast<size_t>(e) * N + row) * k_grp;
++        const uint4 packed = __ldcs(reinterpret_cast<const uint4*>(w_row + (p << 4)));
++        const uint16_t sc2 = *reinterpret_cast<const uint16_t*>(s_row + (p << 1));
++        const __nv_fp8x2_e4m3 sc_fp8 = *reinterpret_cast<const __nv_fp8x2_e4m3*>(&sc2);
++        const float2 sc = static_cast<float2>(sc_fp8);
++        acc[rr] = fmaf(dot16_fp4(packed.x, packed.y, sx + k_off), sc.x, acc[rr]);
++        acc[rr] = fmaf(dot16_fp4(packed.z, packed.w, sx + k_off + 16u), sc.y, acc[rr]);
++      }
++    }
++  }
++
++  // Tail group if K % 32 == 16.
++  if ((k_grp & 1u) != 0u && lane == 0u) {
++    const uint32_t g = k_grp - 1u;
++#pragma unroll
++    for (uint32_t rr = 0; rr < kRowsPerWarp; ++rr) {
++      const uint32_t row = row0 + rr;
++      if (row < N) {
++        const uint8_t* w_row = w + (static_cast<size_t>(e) * N + row) * k_half;
++        const uint8_t* s_row = s + (static_cast<size_t>(e) * N + row) * k_grp;
++        const uint2 packed = __ldcs(reinterpret_cast<const uint2*>(w_row + (g << 3)));
++        const float sc = static_cast<float>(*reinterpret_cast<const __nv_fp8_e4m3*>(s_row + g));
++        acc[rr] = fmaf(dot16_fp4(packed.x, packed.y, sx + (g << 4)), sc, acc[rr]);
++      }
++    }
 +  }
 +
 +#pragma unroll
-+  for (int off = 16; off > 0; off >>= 1) {
-+    acc += __shfl_down_sync(0xffffffff, acc, off);
-+  }
-+  if (lane == 0u) {
-+    out[static_cast<size_t>(r) * N + row] = __float2bfloat16(acc * g2[e]);
++  for (uint32_t rr = 0; rr < kRowsPerWarp; ++rr) {
++#pragma unroll
++    for (int off = 16; off > 0; off >>= 1) {
++      acc[rr] += __shfl_down_sync(0xffffffff, acc[rr], off);
++    }
++    if (lane == 0u && row0 + rr < N) {
++      out[static_cast<size_t>(r) * N + row0 + rr] = __float2bfloat16(acc[rr] * g2_e);
++    }
 +  }
 +}
 +
@@ -806,10 +1162,12 @@ index 0000000..be09c18
 +  TORCH_CHECK(x.size(1) == (act == 2 ? 2 * K : K), "x width mismatch");
 +  auto out = torch::empty({R, N}, x.options().dtype(at::kBFloat16));
 +  if (R == 0) return out;
-+  dim3 grid(R, (N + kNumWarps - 1) / kNumWarps);
++  constexpr uint32_t kRowsPerBlock = kNumWarps * kRowsPerWarp;
++  dim3 grid(R, (N + kRowsPerBlock - 1) / kRowsPerBlock);
++  const size_t smem_bytes = static_cast<size_t>(K) * sizeof(float);
 +  auto stream = c10::cuda::getCurrentCUDAStream();
 +  if (act == 0) {
-+    nvfp4_w4a16_expert_gemv_kernel<0><<<grid, kNumWarps * 32, 0, stream>>>(
++    nvfp4_w4a16_expert_gemv_kernel<0><<<grid, kNumWarps * 32, smem_bytes, stream>>>(
 +        reinterpret_cast<__nv_bfloat16*>(out.data_ptr()),
 +        w.data_ptr<uint8_t>(),
 +        reinterpret_cast<const uint8_t*>(s.data_ptr()),
@@ -818,7 +1176,7 @@ index 0000000..be09c18
 +        idx.data_ptr<int32_t>(),
 +        N, K, static_cast<uint32_t>(x_div));
 +  } else {
-+    nvfp4_w4a16_expert_gemv_kernel<2><<<grid, kNumWarps * 32, 0, stream>>>(
++    nvfp4_w4a16_expert_gemv_kernel<2><<<grid, kNumWarps * 32, smem_bytes, stream>>>(
 +        reinterpret_cast<__nv_bfloat16*>(out.data_ptr()),
 +        w.data_ptr<uint8_t>(),
 +        reinterpret_cast<const uint8_t*>(s.data_ptr()),
@@ -962,12 +1320,12 @@ index 54597fe..dfff688 100644
  }
 diff --git a/hibana/kernels/mxfp8_gemv_cuda.py b/hibana/kernels/mxfp8_gemv_cuda.py
 new file mode 100644
-index 0000000..4d2793d
+index 0000000..e5751ab
 --- /dev/null
 +++ b/hibana/kernels/mxfp8_gemv_cuda.py
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,77 @@
 +# SPDX-License-Identifier: Apache-2.0
-+"""CUDA small-M MXFP8 GEMV (csrc/mxfp8_gemv.cu) + FlashInfer cuDNN MXFP8 GEMM dispatch."""
++"""SM120/SM121 hardware MXFP8 Tensor Core skinny-M GEMM (M<=32) + FlashInfer cuDNN prefill dispatch."""
 +
 +from __future__ import annotations
 +
@@ -980,6 +1338,7 @@ index 0000000..4d2793d
 +
 +_SRC = Path(__file__).resolve().parent / "csrc" / "mxfp8_gemv.cu"
 +GEMV_MAX_K = 8192
++TC_MAX_ROWS = 32
 +
 +
 +@lru_cache(maxsize=1)
@@ -998,20 +1357,37 @@ index 0000000..4d2793d
 +    )
 +
 +
++@lru_cache(maxsize=8)
++def _supports_mxfp8_tc(device_index: int) -> bool:
++    major, _ = torch.cuda.get_device_capability(device_index)
++    return major >= 12
++
++
 +def mxfp8_gemv_cuda(x: torch.Tensor, w: torch.Tensor, w_scale_swiz: torch.Tensor, act: int = 0) -> torch.Tensor:
 +    """x: BF16 [M<=4, K] (or [M<=4, 2K] for act=2 SILU_MUL), w: [N, K] fp8, w_scale_swiz: uint8 -> [M, N] bf16."""
 +    return _module().mxfp8_gemv(x.contiguous(), w, w_scale_swiz, act)
 +
 +
++def mxfp8_tc_cuda(x: torch.Tensor, w: torch.Tensor, w_scale_swiz: torch.Tensor, act: int = 0) -> torch.Tensor:
++    """SM120/SM121 hardware mxf8f6f4 Tensor Core skinny-M GEMM for 1 <= M <= 32, N % 8 == 0, K % 128 == 0."""
++    return _module().mxfp8_tc_linear(x.contiguous(), w, w_scale_swiz, act)
++
++
 +def mxfp8_linear(x: torch.Tensor, w: torch.Tensor, w_scale_swiz: torch.Tensor, act: int = 0) -> torch.Tensor:
-+    """MXFP8 linear projection: L2-cold GB10 dispatch between dynamic-SMEM CUDA GEMV and cuDNN MXFP8 GEMM."""
++    """MXFP8 linear projection: SM120+ hardware MXFP8 TC kernel for M<=32, cuDNN MXFP8 GEMM for prefill."""
 +    flat = x.reshape(-1, x.shape[-1])
 +    rows = flat.shape[0]
 +    n, k = w.shape
-+    # Profiled L2-cold on GB10:
-+    # - M==1: GEMV beats cuDNN on every trunk shape (+17-29% on QKV/GDN_in/O_proj/GDN_out).
-+    # - M==2 with N>=2560, K<=4096, act==0 (QKV 8192x2560, GDN_in 12288x2560, GDN_out 2560x4096): GEMV wins (+3-15%).
-+    # - Shared_up (1280x2560) & Shared_down (2560x640) at M>=2, and all shapes at M>=3: cuDNN Tensor Cores win (+16-63%).
++    if (
++        1 <= rows <= TC_MAX_ROWS
++        and (n & 7) == 0
++        and (k & 127) == 0
++        and x.is_cuda
++        and _supports_mxfp8_tc(x.device.index)
++        and os.environ.get("HIBANA_MXFP8_TC", "1") != "0"
++    ):
++        out = mxfp8_tc_cuda(flat, w, w_scale_swiz, act)
++        return out.reshape(*x.shape[:-1], n)
 +    use_gemv = (rows == 1) or (rows == 2 and n >= 2560 and k <= 4096 and act == 0)
 +    if use_gemv and k <= GEMV_MAX_K and k % 32 == 0:
 +        out = mxfp8_gemv_cuda(flat, w, w_scale_swiz, act)
@@ -1212,7 +1588,7 @@ index 94e0f87..8e7ffd5 100644
              side.qsa_members = torch.zeros((rows, self.ratio), dtype=torch.int32, device=d)
              side.qsa_writes = torch.zeros(rows, dtype=torch.int32, device=d)
 diff --git a/hibana/model/flashnext/gdn.py b/hibana/model/flashnext/gdn.py
-index 762dead..ac885d7 100644
+index 762dead..79a2e9c 100644
 --- a/hibana/model/flashnext/gdn.py
 +++ b/hibana/model/flashnext/gdn.py
 @@ -17,7 +17,7 @@ def _get_gdn_z_stream(device: torch.device) -> torch.cuda.Stream:
@@ -1224,11 +1600,30 @@ index 762dead..ac885d7 100644
  from hibana.model.gdn import GatedDeltaNet
  from hibana.weights.sharding import ROW_PARALLEL, ColumnParallel
  
-@@ -43,7 +43,10 @@ class FlashNextGdn(GatedDeltaNet):
+@@ -41,9 +41,27 @@ class FlashNextGdn(GatedDeltaNet):
+         # a), whole heads of each, so a value head stays with its key head; out_proj is row-parallel.
+         qkv_heads = ColumnParallel((self.key_dim, self.key_dim, self.value_dim))
          v_heads = ColumnParallel((self.num_v_heads,))
-         self.in_qkv = TrunkLinear.load(w, [f"{prefix}.in_proj_qkv.weight"], device, precision, qkv_heads)  # [q | k | v] head-first
-         self.in_z = TrunkLinear.load(w, [f"{prefix}.in_proj_z.weight"], device, precision, ColumnParallel((self.value_dim,)))
+-        self.in_qkv = TrunkLinear.load(w, [f"{prefix}.in_proj_qkv.weight"], device, precision, qkv_heads)  # [q | k | v] head-first
+-        self.in_z = TrunkLinear.load(w, [f"{prefix}.in_proj_z.weight"], device, precision, ColumnParallel((self.value_dim,)))
 -        self.in_ba = torch.cat([v_heads(w.get(f"{prefix}.in_proj_b.weight")), v_heads(w.get(f"{prefix}.in_proj_a.weight"))], dim=0).to(device)
++        from hibana.engine.config import current as _gdn_cfg
++        if (
++            not _gdn_cfg().w3_decode
++            and f"{prefix}.in_proj_qkv.weight_scale" in w
++            and f"{prefix}.in_proj_z.weight_scale" in w
++            and os.environ.get("HIBANA_GDN_FUSE_QKVZ", "1") != "0"
++        ):
++            qkvz_heads = ColumnParallel((self.key_dim, self.key_dim, self.value_dim, self.value_dim))
++            self.in_qkvz = TrunkLinear.load(
++                w, [f"{prefix}.in_proj_qkv.weight", f"{prefix}.in_proj_z.weight"], device, precision, qkvz_heads
++            )
++            self.in_qkv = None
++            self.in_z = None
++        else:
++            self.in_qkvz = None
++            self.in_qkv = TrunkLinear.load(w, [f"{prefix}.in_proj_qkv.weight"], device, precision, qkv_heads)  # [q | k | v] head-first
++            self.in_z = TrunkLinear.load(w, [f"{prefix}.in_proj_z.weight"], device, precision, ColumnParallel((self.value_dim,)))
 +        self.in_ba = torch.cat([
 +            load_bf16_or_mxfp8(w, f"{prefix}.in_proj_b.weight", device, v_heads),
 +            load_bf16_or_mxfp8(w, f"{prefix}.in_proj_a.weight", device, v_heads),
@@ -1236,6 +1631,38 @@ index 762dead..ac885d7 100644
          self.conv_weight = qkv_heads(w.get(f"{prefix}.conv1d.weight").view(-1, target.linear_conv_kernel)).contiguous().to(device)
          self.A_log = v_heads(w.get(f"{prefix}.A_log")).to(device).float().contiguous()
          self.dt_bias = v_heads(w.get(f"{prefix}.dt_bias")).to(device).contiguous()
+@@ -54,7 +72,8 @@ class FlashNextGdn(GatedDeltaNet):
+ 
+     @property
+     def bytes(self) -> int:
+-        return self.in_qkv.bytes + self.in_z.bytes + self.out.bytes + (self.in_ba.numel() + self.conv_weight.numel()) * 2
++        in_bytes = self.in_qkvz.bytes if self.in_qkvz is not None else (self.in_qkv.bytes + self.in_z.bytes)
++        return in_bytes + self.out.bytes + (self.in_ba.numel() + self.conv_weight.numel()) * 2
+ 
+     @property
+     def input_scale(self):
+@@ -62,7 +81,11 @@ class FlashNextGdn(GatedDeltaNet):
+ 
+     def _project(self, x: torch.Tensor, x_q: torch.Tensor | None = None):
+         rows = x.reshape(-1, x.shape[-1]).shape[0]
+-        if self.in_qkv._uses_w3(rows) and self.in_z._uses_w3(rows):
++        if self.in_qkvz is not None:
++            qkvz = self.in_qkvz(x)
++            mixed_qkv = qkvz[..., :self.conv_dim].contiguous()
++            z = qkvz[..., self.conv_dim:].contiguous()
++        elif self.in_qkv._uses_w3(rows) and self.in_z._uses_w3(rows):
+             # both 3-bit copies read the same input: quantize it once (the bits each call's own quantization gives)
+             from hibana.kernels import w3
+             flat = x.reshape(-1, x.shape[-1]).contiguous()
+@@ -77,7 +100,7 @@ class FlashNextGdn(GatedDeltaNet):
+ 
+     def verify(self, x: torch.Tensor, ctx, x_q: torch.Tensor | None = None) -> torch.Tensor:
+         rows = x.reshape(-1, x.shape[-1]).shape[0]
+-        if not (x.is_cuda and self.in_qkv._uses_w3(rows) and self.in_z._uses_w3(rows) and os.environ.get("HIBANA_GDN_CONV_OVERLAP", "1") != "0"):
++        if not (x.is_cuda and self.in_qkv is not None and self.in_qkv._uses_w3(rows) and self.in_z._uses_w3(rows) and os.environ.get("HIBANA_GDN_CONV_OVERLAP", "1") != "0"):
+             return super().verify(x, ctx, x_q)
+         from hibana.kernels import w3
+         from hibana.kernels.verify_conv import verify_convolve
 diff --git a/hibana/model/flashnext/hyper.py b/hibana/model/flashnext/hyper.py
 index 1e1748c..017d83e 100644
 --- a/hibana/model/flashnext/hyper.py
@@ -1363,7 +1790,7 @@ index af57842..daea76f 100644
              if act == fk.ACT_SILU:
                  flat = torch.nn.functional.silu(flat)
 diff --git a/hibana/model/flashnext/model.py b/hibana/model/flashnext/model.py
-index 28dc0e9..d16bbaa 100644
+index 28dc0e9..52506e1 100644
 --- a/hibana/model/flashnext/model.py
 +++ b/hibana/model/flashnext/model.py
 @@ -25,7 +25,7 @@ from hibana.model.flashnext.attention import FlashNextAttention
@@ -1371,24 +1798,97 @@ index 28dc0e9..d16bbaa 100644
  from hibana.model.flashnext.hyper import HyperConnection
  from hibana.model.flashnext.linear import TrunkLinear
 -from hibana.model.flashnext.moe import MoeLayer, nvfp4_expert_names
-+from hibana.model.flashnext.moe import MoeLayer, is_csf_experts, nvfp4_expert_names
++from hibana.model.flashnext.moe import MoeLayer, is_csf_experts, nvfp4_expert_names, read_nvfp4_csf_experts_cpu
  from hibana.model.flashnext.ple import PleLayer
  from hibana.model.gdn_plan import prepare_gdn_prefill
  from hibana.model.rope import PartialRotary
-@@ -127,7 +127,7 @@ class FlashNext:
+@@ -41,7 +41,7 @@ EXPERTS_AHEAD = 2
+ 
+ class DecoderLayer:
+     def __init__(self, w, snap: Path, index: int, kind: str, device: torch.device, rope, ragged, target: Target, precision: str,
+-                 experts3=None):
++                 experts3=None, prefetched_csf=None):
+         p = f"{PREFIX}.layers.{index}"
+         self.index, self.kind = index, kind
+         hc, hidden, eps = target.hc_count, target.hidden_size, target.rms_norm_eps
+@@ -52,7 +52,7 @@ class DecoderLayer:
+             self.mixer = FlashNextAttention(w, f"{p}.self_attn", index, device, rope, ragged, target, precision)
+         else:
+             self.mixer = FlashNextGdn(w, f"{p}.linear_attn", index, device, target, precision)
+-        self.moe = MoeLayer(w, f"{p}.mlp", device, target, TrunkLinear, precision, w3=experts3)
++        self.moe = MoeLayer(w, f"{p}.mlp", device, target, TrunkLinear, precision, w3=experts3, prefetched_csf=prefetched_csf)
+ 
+     @property
+     def bytes(self) -> int:
+@@ -117,6 +117,15 @@ class FlashNext:
+         self.eos = int(cfg["text_config"]["eos_token_id"])
+         started = time.perf_counter()
+         w = SnapshotWeights(snap)
++        csf_model = (not expert_layers) and bool(types) and is_csf_experts(w, f"{PREFIX}.layers.0.mlp")
++        prefetch_pool = None
++        csf_future = None
++        if csf_model:
++            from concurrent.futures import ThreadPoolExecutor
++            from hibana.weights.fast_io import get_fast_reader
++            get_fast_reader(w)  # parse all shard headers ONCE; also accelerates w.get() across trunk/embed/lm_head/vision
++            prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="csf-prefetch")
++            csf_future = prefetch_pool.submit(read_nvfp4_csf_experts_cpu, w, f"{PREFIX}.layers.0.mlp", target.num_experts)
+         self.embed = w.get(f"{PREFIX}.embed_tokens.weight").to(self.device)
+         self.rope = PartialRotary(target.head_dim, target.rotary_dim, target.rope_theta, target.max_position_embeddings, self.device)
+         self.ragged = ops.RaggedAttention(self.device, target.num_attention_heads, target.num_kv_heads, target.head_dim)
+@@ -127,7 +136,7 @@ class FlashNext:
              if i < len(types):
                  if expert_layers:
                      calibrated.ahead(calibrated.expert_names(i))
 -                else:
-+                elif not is_csf_experts(w, f"{PREFIX}.layers.{i}.mlp"):
++                elif not csf_model:
                      w.ahead(nvfp4_expert_names(f"{PREFIX}.layers.{i}.mlp", target.num_experts))
  
          try:
+@@ -137,13 +146,27 @@ class FlashNext:
+                 ahead(i + EXPERTS_AHEAD)
+                 experts3 = (calibrated.load_experts(i, target.num_experts, self.full_target.moe_intermediate_size, target.hidden_size, self.device)
+                             if expert_layers else None)
+-                self.layers.append(DecoderLayer(w, snap, i, kind, self.device, self.rope, self.ragged, target, self.precision, experts3))
+-                w.close()  # the PLE keeps its own maps
++                prefetched_csf = None
++                if csf_model:
++                    prefetched_csf = csf_future.result()
++                    if i + 1 < len(types):
++                        csf_future = prefetch_pool.submit(
++                            read_nvfp4_csf_experts_cpu, w, f"{PREFIX}.layers.{i + 1}.mlp", target.num_experts
++                        )
++                    else:
++                        csf_future = None
++                self.layers.append(DecoderLayer(w, snap, i, kind, self.device, self.rope, self.ragged, target, self.precision, experts3, prefetched_csf=prefetched_csf))
++                del prefetched_csf
++                w.close(keep_fast=csf_model)  # keep pre-opened FastSafetensorsReader FDs/headers across all 48 layers
+                 if log and (i + 1) % 8 == 0:
+                     log(f"  loaded {i + 1}/{len(types)} layers ({time.perf_counter() - started:.0f}s, {torch.cuda.memory_allocated() / 2**30:.1f} GiB)")
+         except BaseException:
+             files.discard()
++            w.close(keep_fast=False)
+             raise
++        finally:
++            if prefetch_pool is not None:
++                prefetch_pool.shutdown(wait=True)
+         if log and expert_layers:
+             log(f"  experts: 3-bit from {current().w3_checkpoint} ({sum(layer.moe.expert_bytes for layer in self.layers) / 2**30:.1f} GiB)")
+         self.mixer = HyperConnection.load(w, f"{PREFIX}.hyper_connection_mixer", target.hc_count, target.hidden_size, target.rms_norm_eps, self.device,
+@@ -183,7 +206,7 @@ class FlashNext:
+         The routed experts are not linears (the fused MoE kernel reads them)."""
+         for layer in self.layers:
+             p = f"layers.{layer.index}"
+-            for name in ("qkv", "o", "in_qkv", "in_z", "out"):
++            for name in ("qkv", "o", "in_qkv", "in_z", "in_qkvz", "out"):
+                 lin = getattr(layer.mixer, name, None)
+                 if lin is not None:
+                     yield f"{p}.mixer.{name}", lin
 diff --git a/hibana/model/flashnext/moe.py b/hibana/model/flashnext/moe.py
-index e24b551..964550b 100644
+index e24b551..c47771b 100644
 --- a/hibana/model/flashnext/moe.py
 +++ b/hibana/model/flashnext/moe.py
-@@ -39,13 +39,116 @@ def swizzle_block_scales_batched(scales: torch.Tensor) -> torch.Tensor:
+@@ -39,13 +39,131 @@ def swizzle_block_scales_batched(scales: torch.Tensor) -> torch.Tensor:
      return padded.reshape(e, m_pad, k_pad).view(torch.int32)
  
  
@@ -1408,9 +1908,8 @@ index e24b551..964550b 100644
              for kind in kinds]
  
  
-+def load_nvfp4_csf_experts(w, prefix: str, experts: int, device, rows=None, cols=None) -> dict:
-+    """Load one layer's NVFP4-CSF experts via 16-thread direct pread() + bulk H2D transfers."""
-+    from hibana.kernels.csf_decode import CsfExpertScales, pack_csf_exceptions
++def read_nvfp4_csf_experts_cpu(w, prefix: str, experts: int) -> dict:
++    """Read one layer's NVFP4-CSF experts into CPU buffers via 16-thread GIL-free pread()."""
 +    from hibana.weights.fast_io import get_fast_reader
 +    from hibana.distributed import get_tp_info
 +    if get_tp_info().size != 1:
@@ -1478,36 +1977,61 @@ index e24b551..964550b 100644
 +            in2[e] = fio.read_scalar_f32(f"{p}.down_proj.input_scale")
 +
 +    fio.map_chunks(_load_chunk, experts)
++    return {
++        "w13_cpu": w13_cpu, "w2_cpu": w2_cpu, "f13_cpu": f13_cpu, "f2_cpu": f2_cpu,
++        "g2_13": g2_13, "g2_2": g2_2, "in13": in13, "in2": in2,
++        "e13_list": e13_list, "e2_list": e2_list, "r13": r13, "c13": c13, "r2": r2, "c2": c2,
++    }
 +
-+    exc_13, off_13 = pack_csf_exceptions(e13_list, r13, c13, device)
-+    exc_2, off_2 = pack_csf_exceptions(e2_list, r2, c2, device)
++
++def upload_nvfp4_csf_experts(cpu_data: dict, device) -> dict:
++    """Pack CSF exceptions and bulk-upload one layer's CPU buffers to GPU."""
++    from hibana.kernels.csf_decode import CsfExpertScales, pack_csf_exceptions
++    r13, c13, r2, c2 = cpu_data["r13"], cpu_data["c13"], cpu_data["r2"], cpu_data["c2"]
++    exc_13, off_13 = pack_csf_exceptions(cpu_data["e13_list"], r13, c13, device)
++    exc_2, off_2 = pack_csf_exceptions(cpu_data["e2_list"], r2, c2, device)
 +    csf = CsfExpertScales(
-+        fixed_13=f13_cpu.to(device).contiguous(),
++        fixed_13=cpu_data["f13_cpu"].to(device).contiguous(),
 +        exc_13=exc_13,
 +        slab_off_13=off_13,
 +        r13=r13,
 +        c13=c13,
-+        fixed_2=f2_cpu.to(device).contiguous(),
++        fixed_2=cpu_data["f2_cpu"].to(device).contiguous(),
 +        exc_2=exc_2,
 +        slab_off_2=off_2,
 +        r2=r2,
 +        c2=c2,
 +    )
 +    return {
-+        "w13": w13_cpu.to(device).contiguous(),
-+        "w2": w2_cpu.to(device).contiguous(),
++        "w13": cpu_data["w13_cpu"].to(device).contiguous(),
++        "w2": cpu_data["w2_cpu"].to(device).contiguous(),
 +        "csf": csf,
-+        "scale2_13": g2_13.to(device).contiguous(),
-+        "scale2_2": g2_2.to(device).contiguous(),
-+        "in13": in13.to(device).contiguous(),
-+        "in2": in2.to(device).contiguous(),
++        "scale2_13": cpu_data["g2_13"].to(device).contiguous(),
++        "scale2_2": cpu_data["g2_2"].to(device).contiguous(),
++        "in13": cpu_data["in13"].to(device).contiguous(),
++        "in2": cpu_data["in2"].to(device).contiguous(),
 +    }
++
++
++def load_nvfp4_csf_experts(w, prefix: str, experts: int, device, rows=None, cols=None, prefetched=None) -> dict:
++    """Load one layer's NVFP4-CSF experts via 16-thread direct pread() + bulk H2D transfers."""
++    cpu_data = prefetched if prefetched is not None else read_nvfp4_csf_experts_cpu(w, prefix, experts)
++    return upload_nvfp4_csf_experts(cpu_data, device)
 +
 +
  def load_nvfp4_experts(w, prefix: str, experts: int, device, rows=None, cols=None) -> dict[str, torch.Tensor]:
      """A layer's NVFP4 experts as stored: w13 [E, 2I, H/2] = [up rows; gate rows] and w2 [E, H, I/2] uint8 (low nibble
      first), their float8_e4m3fn block scales s13 / s2 (unswizzled), the per-expert global scales scale2_13 / scale2_2
-@@ -106,10 +209,28 @@ class MoeLayer:
+@@ -76,7 +194,7 @@ def load_nvfp4_experts(w, prefix: str, experts: int, device, rows=None, cols=Non
+ 
+ 
+ class MoeLayer:
+-    def __init__(self, w, prefix: str, device: torch.device, target, linear_cls, precision: str, w3=None):
++    def __init__(self, w, prefix: str, device: torch.device, target, linear_cls, precision: str, w3=None, prefetched_csf=None):
+         """`w3`: this layer's 3-bit experts (kernels/w3_moe.W3Experts, from the W3 checkpoint); the NVFP4 experts are
+         then not read at all."""
+         self.device = device
+@@ -106,10 +224,28 @@ class MoeLayer:
              if w3.base + w3.experts > self.experts:
                  raise ValueError(f"3-bit experts {w3.base}..{w3.base + w3.experts - 1}: the model has {self.experts}")
              return
@@ -1518,7 +2042,7 @@ index e24b551..964550b 100644
 +        self.csf = None
 +        if is_csf_experts(w, prefix):
 +            from hibana.kernels.csf_decode import decode_csf_scales, shared_scale_scratch
-+            nv = load_nvfp4_csf_experts(w, prefix, self.experts, device, ColumnParallel((self.inter,)).rows, ROW_PARALLEL.cols)
++            nv = load_nvfp4_csf_experts(w, prefix, self.experts, device, ColumnParallel((self.inter,)).rows, ROW_PARALLEL.cols, prefetched=prefetched_csf)
 +            self.w13, self.w2 = nv["w13"], nv["w2"]
 +            csf = nv["csf"]
 +            if os.environ.get("HIBANA_CSF_RUNTIME_DECODE", "1") != "0":
@@ -1540,7 +2064,7 @@ index e24b551..964550b 100644
          w13_in, w2_in = nv["in13"].max(), nv["in2"].max()
          self.a13 = 1.0 / w13_in
          self.a2 = 1.0 / w2_in
-@@ -123,6 +244,8 @@ class MoeLayer:
+@@ -123,6 +259,8 @@ class MoeLayer:
          """Resident bytes of all routed experts (weights and their scales)."""
          if self.w3 is not None:
              return self.w3.bytes
@@ -1549,7 +2073,7 @@ index e24b551..964550b 100644
          return self.w13.numel() + self.w2.numel() + self.s13.numel() * 4 + self.s2.numel() * 4
  
      @property
-@@ -172,6 +295,9 @@ class MoeLayer:
+@@ -172,6 +310,9 @@ class MoeLayer:
          if self.w3 is not None:
              from hibana.kernels.w3_moe import w3_moe
              return w3_moe(self.w3, x, ids, weights)
@@ -1559,7 +2083,7 @@ index e24b551..964550b 100644
          from flashinfer.fused_moe import cutlass_fused_moe
          m = x.shape[0]
          routed = cutlass_fused_moe(
-@@ -207,7 +333,17 @@ class MoeLayer:
+@@ -207,7 +348,17 @@ class MoeLayer:
                  shared = self.shared_down(self.shared_gate_up(x), act=ACT_SILU_MUL)
              return moe_combine_pairs(pairs, ids.to(torch.int32).contiguous(), weights.float().contiguous(), shared, x, self.shared_gate_vec,
                                       self.w3.base, self.w3.experts)
@@ -2082,10 +2606,10 @@ index fa2c9cb..38b8dc2 100644
          h,w=smart_resize(height,width,factor=PATCH*MERGE,min_pixels=MIN_PIXELS,max_pixels=self.max_pixels)
 diff --git a/hibana/weights/fast_io.py b/hibana/weights/fast_io.py
 new file mode 100644
-index 0000000..b661b55
+index 0000000..071966c
 --- /dev/null
 +++ b/hibana/weights/fast_io.py
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,148 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""Parallel multi-threaded direct pread() safetensors reader for fast cold weight loading on GB10."""
 +
@@ -2108,9 +2632,27 @@ index 0000000..b661b55
 +except OSError:
 +    _LIBC = None
 +
++_SAFETENSORS_DTYPES: dict[str, torch.dtype] = {
++    "BOOL": torch.bool,
++    "U8": torch.uint8,
++    "I8": torch.int8,
++    "U16": torch.uint16,
++    "I16": torch.int16,
++    "U32": torch.uint32,
++    "I32": torch.int32,
++    "U64": torch.uint64,
++    "I64": torch.int64,
++    "F16": torch.float16,
++    "BF16": torch.bfloat16,
++    "F32": torch.float32,
++    "F64": torch.float64,
++    "F8_E4M3": torch.float8_e4m3fn,
++    "F8_E5M2": torch.float8_e5m2,
++}
++
 +
 +class FastSafetensorsReader:
-+    """Caches shard FDs + parsed safetensors headers across layers for GIL-free parallel pread()."""
++    """Caches shard FDs + parsed safetensors headers across all layers for GIL-free parallel pread()."""
 +
 +    def __init__(self, w, workers: int | None = None):
 +        self.snap = w.snap
@@ -2151,6 +2693,15 @@ index 0000000..b661b55
 +            if len(buf) != nbytes:
 +                raise OSError(f"short pread: got {len(buf)} of {nbytes}")
 +            ctypes.memmove(dst_ptr, buf, nbytes)
++
++    def read_tensor(self, name: str) -> torch.Tensor:
++        """Read any tensor directly into a fresh contiguous CPU torch.Tensor via GIL-free pread()."""
++        fd, off, nb, shape, dt_str = self.meta(name)
++        dt = _SAFETENSORS_DTYPES[dt_str]
++        out = torch.empty(shape, dtype=dt)
++        if nb:
++            self.pread_into(fd, out.data_ptr(), nb, off)
++        return out
 +
 +    def read_tensor_into(self, name: str, dst_ptr: int, expected_bytes: int | None = None) -> int:
 +        fd, off, nb, _, _ = self.meta(name)
@@ -2208,10 +2759,20 @@ index 0000000..b661b55
 +        w._fast_io = reader
 +    return reader
 diff --git a/hibana/weights/safetensors.py b/hibana/weights/safetensors.py
-index ac7caaf..154c735 100644
+index ac7caaf..65f69ce 100644
 --- a/hibana/weights/safetensors.py
 +++ b/hibana/weights/safetensors.py
-@@ -40,22 +40,34 @@ class SnapshotWeights:
+@@ -25,6 +25,9 @@ class SnapshotWeights:
+         return name in self._map
+ 
+     def get(self, name: str) -> torch.Tensor:
++        fast = getattr(self, "_fast_io", None)
++        if fast is not None:
++            return fast.read_tensor(name)
+         shard = self._map[name]
+         handle = self._handles.get(shard)
+         if handle is None:
+@@ -40,22 +43,35 @@ class SnapshotWeights:
          """The files holding `names`, in first-use order."""
          return [self.snap / shard for shard in dict.fromkeys(self._map[name] for name in names)]
  
@@ -2246,9 +2807,11 @@ index ac7caaf..154c735 100644
 +                out.update({name: files.tensor(raw, entries[name]) for name in shard_names})
          return out
  
-     def close(self) -> None:
+-    def close(self) -> None:
++    def close(self, keep_fast: bool = False) -> None:
          self._handles.clear()
-+        fast = getattr(self, "_fast_io", None)
-+        if fast is not None:
-+            fast.close(drop_page_cache=True)
-+            self._fast_io = None
++        if not keep_fast:
++            fast = getattr(self, "_fast_io", None)
++            if fast is not None:
++                fast.close(drop_page_cache=True)
++                self._fast_io = None
