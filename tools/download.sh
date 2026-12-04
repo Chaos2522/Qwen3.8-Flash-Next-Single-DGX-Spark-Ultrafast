@@ -16,6 +16,30 @@ case $proposer in
   *) echo "PROPOSER must be mtp or dflash2 (got $proposer)" >&2; exit 2 ;;
 esac
 
+checkpoint=${CHECKPOINT:-radixark}
+case $checkpoint in
+  radixark) ;;
+  fp4-local)
+    export HIBANA_FLASHNEXT_MODEL_ID=${HIBANA_FLASHNEXT_MODEL_ID:-nvidia/Qwen3.8-Flash-Next-FP4-Local}
+    export HIBANA_FLASHNEXT_MODEL_REVISION=${HIBANA_FLASHNEXT_MODEL_REVISION:-b9ce18a6887e18c089fdea8509a33e63429a3300}
+    export HIBANA_FLASHNEXT_CACHE_KEY=${HIBANA_FLASHNEXT_CACHE_KEY:-models--nvidia--Qwen3.8-Flash-Next-FP4-Local}
+    HIBANA_PROPOSER=$proposer python - <<'PY'
+import os, sys
+from hibana.launch import preflight
+from hibana.launch.settings import resolve
+
+s = resolve("flashnext", "exact")
+try:
+    preflight.ensure_snapshots(s)
+except preflight.PreflightError as exc:
+    sys.exit(f"download: {exc}")
+print(f"present: {os.environ['HIBANA_FLASHNEXT_MODEL_ID']}@{os.environ['HIBANA_FLASHNEXT_MODEL_REVISION'][:8]}")
+PY
+    exit 0
+    ;;
+  *) echo "CHECKPOINT must be radixark or fp4-local (got $checkpoint)" >&2; exit 2 ;;
+esac
+
 HIBANA_PROPOSER=$proposer python - <<'PY'
 import sys
 from hibana.launch import preflight

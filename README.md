@@ -274,8 +274,15 @@ Anthropic-style `image` blocks with a base64 source work too.
   that both the model and the drafter were certain of, the correction comes from the model's distribution.
 - `patches/0016-gdn-conv-overlap.patch` (v1.4.0): runs the GDN `in_z` and `in_ba` projections on a side stream next to
   the verify convolution, with a per-stream split-K workspace for the 3-bit matrix multiply. Bit-identical output.
+- `patches/0017-nvidia-fp4-local.patch`: auto-detecting native loader and GB10 kernels for NVIDIA's QAD
+  `nvidia/Qwen3.8-Flash-Next-FP4-Local@b9ce18a` checkpoint (`CHECKPOINT=fp4-local`, `PROFILE=exact`, one Spark):
+  runtime NVFP4-CSF (codec 0) scale decode into one shared 150 MiB CUTLASS-swizzled scratch across all 48 layers,
+  native MXFP8 trunk linear (small-M CUDA GEMV + FlashInfer cuDNN GEMM), paired NVFP4 PLE reads (90 B vs 160 B rows)
+  with Triton dequantization, native W4A16_NVFP4 MTP routed experts (branchless IEEE754 E2M1 GEMV), quantized
+  MXFP8/NVFP4 vision tower (0.30 GiB vs 0.84 GiB), and nested-shard `spec_budget` discovery. Build-time regression
+  test: `patches/test_0017_nvidia_fp4_local.py`. Default `CHECKPOINT=radixark` behavior is unchanged.
 
-All sixteen patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
+All seventeen patches apply to Hibana `d474b74` (v0.1.0), in order, during the image build.
 
 ## Settings
 
@@ -283,7 +290,9 @@ Put overrides in `.env` (see `.env.example`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PROFILE` | `fast` | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs (the only lossless profile). `throughput`: `fast` tuned for many requests |
+| `CHECKPOINT` | `radixark` | `radixark`: RadixArk NVFP4 + 3-bit W3 copies (`PROFILE=fast`). `fp4-local`: NVIDIA QAD `nvidia/Qwen3.8-Flash-Next-FP4-Local@b9ce18a` (~102 GB download, no W3 copies, serves in `PROFILE=exact` with native MXFP8 + NVFP4-CSF + quantized vision on one Spark) |
+| `CSF_RUNTIME_DECODE` | `1` | With `CHECKPOINT=fp4-local`: `1` decodes active experts' CSF scales on the fly into one 150 MiB shared scratch (CUDA-graph safe); `0` pre-expands all 48 layers' scales at load time (+7 GiB RAM) |
+| `PROFILE` | `fast` (`radixark`), `exact` (`fp4-local`) | `fast`: 3-bit experts, ~2× faster than `exact`. `exact`: NVFP4 experts, the checkpoint's own outputs (the only lossless profile; required for `CHECKPOINT=fp4-local`). `throughput`: `fast` tuned for many requests |
 | `TUNING` | `v1.1` | With `PROFILE=fast`: `v1.1` turns on the distilled draft head, the repetition guard and the patch 0004 settings, with lightly relaxed acceptance (top-3 at temperature 0, `accept_soft` 0.35 gated at 3:2.0). `v1.1-exact` is the same with exact acceptance: lossless drafting, but still the 3-bit model, so not the checkpoint's outputs. `stock` serves Hibana's own `fast`, as in v1.0.0 |
 | `VISION` | `1` | `1` loads the vision tower (0.84 GiB) and accepts images; `0` serves text only |
 | `VISION_MAX_PIXELS` | `4194304` | Maximum pixels per image after resize, between 65,536 and the checkpoint limit of 16,777,216. The workspace reserves 3 GiB at the default. Set `1048576` for the former 1 MP cap and a 1 GiB reservation |
@@ -314,7 +323,7 @@ Put overrides in `.env` (see `.env.example`).
 | `RESTART` | `no` | Docker restart policy. Set `unless-stopped` for a server that runs unattended: it restarts after a reboot and after an engine failure (see below) |
 | `HF_CACHE` | `~/.cache/huggingface` | Shared Hugging Face cache for the checkpoint |
 | `DATA_DIR` | `~/.cache/hibana-flashnext` | 3-bit copies and the SSD tier (logs go to container stdout) |
-| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v20` | Engine image tag |
+| `HIBANA_IMAGE` | `hibana-flashnext-vision:d474b74d-v21` | Engine image tag |
 
 ## Quality and limits
 

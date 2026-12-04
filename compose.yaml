@@ -4,7 +4,7 @@
 name: hibana-flashnext-vision
 
 x-image: &image
-  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v20}
+  image: ${HIBANA_IMAGE:-hibana-flashnext-vision:d474b74d-v21}
   build:
     context: .
     args:
@@ -29,6 +29,7 @@ services:
     entrypoint: ["bash", "/download.sh"]
     environment:
       <<: [*paths, *python]
+      CHECKPOINT: ${CHECKPOINT:-radixark}
       PROPOSER: ${PROPOSER:-mtp}
       TUNING: ${TUNING:-v1.1}
       DRAFT_HEAD_REPO: ${DRAFT_HEAD_REPO:-}
@@ -60,7 +61,12 @@ services:
     environment:
       <<: [*paths, *python]
       HF_HUB_OFFLINE: "1"
-      PROFILE: ${PROFILE:-fast}
+      # radixark (default): RadixArk NVFP4 (+ 3-bit W3 copies in PROFILE=fast).
+      # fp4-local: NVIDIA QAD FP4-Local (MXFP8 + NVFP4-CSF + NVFP4 PLE + W4A16_NVFP4 MTP/Vision, PROFILE=exact).
+      CHECKPOINT: ${CHECKPOINT:-radixark}
+      HIBANA_CSF_RUNTIME_DECODE: ${CSF_RUNTIME_DECODE:-}
+      # Empty selects fast for CHECKPOINT=radixark and exact for CHECKPOINT=fp4-local (tools/serve.sh).
+      PROFILE: ${PROFILE:-}
       # v1.1 (default): distilled draft head, repetition guard, GB10 kernels, accept_soft 0.35; v1.1-exact; stock (tools/serve.sh).
       # stock: Hibana's own fast settings, as in v1.0.0.
       TUNING: ${TUNING:-v1.1}

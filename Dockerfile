@@ -91,6 +91,15 @@ RUN git apply /opt/patches/0015-rounding-rejection-fix.patch \
 RUN git apply /opt/patches/0016-gdn-conv-overlap.patch \
     && grep -q 'HIBANA_GDN_CONV_OVERLAP' hibana/model/flashnext/gdn.py \
     && .venv/bin/python -m compileall -q hibana/model/flashnext/gdn.py
+# 0017: native nvidia/Qwen3.8-Flash-Next-FP4-Local (QAD MXFP8 + NVFP4-CSF + NVFP4 PLE + W4A16_NVFP4 MTP/Vision) support.
+RUN git apply /opt/patches/0017-nvidia-fp4-local.patch \
+    && grep -q 'HIBANA_FLASHNEXT_MODEL_ID' hibana/model/flashnext/config.py \
+    && grep -q 'def decode_csf_scales' hibana/kernels/csf_decode.py \
+    && grep -q 'def mxfp8_linear' hibana/kernels/mxfp8_gemv_cuda.py \
+    && grep -q 'def dequant_ple_nvfp4' hibana/kernels/ple_nvfp4.py \
+    && grep -q 'def nvfp4_w4a16_expert_gemv' hibana/kernels/nvfp4_w4a16_moe.py \
+    && .venv/bin/python /opt/patches/test_0017_nvidia_fp4_local.py \
+    && .venv/bin/python -m compileall -q hibana
 
 ENV PATH=/opt/hibana/.venv/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TRITON_CACHE_DIR=/root/.cache/triton
 # No GPU at build time: the launcher is torch-free, so check that it and the locked torch build are there.

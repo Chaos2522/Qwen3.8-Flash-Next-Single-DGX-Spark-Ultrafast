@@ -7,7 +7,23 @@ set -euo pipefail
 # them appear as they are written, including when this script is run outside Compose.
 export PYTHONUNBUFFERED=1 PYTHONIOENCODING=UTF-8
 
-profile=${PROFILE:-fast}
+checkpoint=${CHECKPOINT:-radixark}
+case $checkpoint in
+  radixark)
+    profile=${PROFILE:-fast}
+    ;;
+  fp4-local)
+    export HIBANA_FLASHNEXT_MODEL_ID=${HIBANA_FLASHNEXT_MODEL_ID:-nvidia/Qwen3.8-Flash-Next-FP4-Local}
+    export HIBANA_FLASHNEXT_MODEL_REVISION=${HIBANA_FLASHNEXT_MODEL_REVISION:-b9ce18a6887e18c089fdea8509a33e63429a3300}
+    export HIBANA_FLASHNEXT_CACHE_KEY=${HIBANA_FLASHNEXT_CACHE_KEY:-models--nvidia--Qwen3.8-Flash-Next-FP4-Local}
+    profile=${PROFILE:-exact}
+    if [[ $profile != exact ]]; then
+      echo "CHECKPOINT=fp4-local serves native QAD NVFP4-CSF + MXFP8 weights and requires PROFILE=exact (got $profile; the 3-bit W3 copies are calibrated for CHECKPOINT=radixark)" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "CHECKPOINT must be radixark or fp4-local (got $checkpoint)" >&2; exit 2 ;;
+esac
 case $profile in
   exact | fast | throughput) ;;
   *) echo "PROFILE must be exact, fast or throughput (got $profile)" >&2; exit 2 ;;
@@ -26,7 +42,7 @@ export HIBANA_HOST_FLOOR_GIB=${HOST_FLOOR_GIB:-12}
 export HIBANA_VISION_MAX_PIXELS=${HIBANA_VISION_MAX_PIXELS:-${VISION_MAX_PIXELS:-4194304}}
 export HIBANA_DEFAULT_TEMPERATURE=${HIBANA_DEFAULT_TEMPERATURE:-${DEFAULT_TEMPERATURE:-}}
 export HIBANA_DEFAULT_TOP_P=${HIBANA_DEFAULT_TOP_P:-${DEFAULT_TOP_P:-}}
-for name in "${!HIBANA_TG_@}" HIBANA_THINK_GUARD; do
+for name in "${!HIBANA_TG_@}" HIBANA_THINK_GUARD HIBANA_CSF_RUNTIME_DECODE; do
   [[ -n ${!name:-} ]] || unset "$name"
 done
 
@@ -70,8 +86,15 @@ if [[ $profile == fast && $tuning == v1.1* ]]; then
   done
 fi
 # Draft vocabulary shortlist: 98,304 rows for the distilled head (v1.1), 131,072 for the stock head (v1.0.0).
+# For CHECKPOINT=fp4-local (exact QAD serving), default to 0 (full vocabulary) unless explicitly set.
 if [[ -z ${HIBANA_DRAFT_VOCAB:-} ]]; then
-  [[ $tuning == v1.1* ]] && export HIBANA_DRAFT_VOCAB=98304 || export HIBANA_DRAFT_VOCAB=131072
+  if [[ $checkpoint == fp4-local ]]; then
+    export HIBANA_DRAFT_VOCAB=0
+  elif [[ $tuning == v1.1* ]]; then
+    export HIBANA_DRAFT_VOCAB=98304
+  else
+    export HIBANA_DRAFT_VOCAB=131072
+  fi
 fi
 
 args=(
@@ -86,7 +109,7 @@ args=(
 [[ -n ${SPEC:-} ]] && args+=(--spec "$SPEC")
 [[ -n ${PARALLEL:-} ]] && args+=(--max-batch "$PARALLEL")
 
-echo "serve: profile $profile, tuning $tuning, proposer $proposer, spec ${SPEC:-profile}, batch ${PARALLEL:-profile}," \
+echo "serve: checkpoint $checkpoint, profile $profile, tuning $tuning, proposer $proposer, spec ${SPEC:-profile}, batch ${PARALLEL:-profile}," \
   "context ${CONTEXT:-262144}, SSD tier ${SSD:-on}, host floor ${HIBANA_HOST_FLOOR_GIB} GiB," \
   "vision ${HIBANA_VISION:-0}, image cap ${HIBANA_VISION_MAX_PIXELS} pixels, draft vocab ${HIBANA_DRAFT_VOCAB:-0}"
 exec hibana serve "${args[@]}" "$@"

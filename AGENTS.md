@@ -12,9 +12,9 @@ Hibana's `fast` profile with `TUNING=v1.1` as the default.
   image built from `Dockerfile`. Both set `PYTHONUNBUFFERED` and `PYTHONIOENCODING` so startup and download lines reach
   `docker compose logs` as they are written; `tools/serve.sh` and `tools/download.sh` export the same for runs outside
   Compose. Patch 0010 adds one JSON line per HTTP request on stdout, controlled by `LOG_REQUESTS` and `LOG_IGNORE`.
-- `tools/download.sh`: runs Hibana's `preflight.ensure_snapshots` + `ensure_w3` for the `fast` profile, so every profile
+- `tools/download.sh`: runs Hibana's `preflight.ensure_snapshots` + `ensure_w3` for the `fast` profile (`CHECKPOINT=radixark`), so every profile
   can start without a new download, then (TUNING=v1.1) the distilled draft head from `DRAFT_HEAD_REPO`, SHA-256
-  checked, into `DATA_DIR/w3-checkpoints`. `exit 0` last.
+  checked, into `DATA_DIR/w3-checkpoints`. With `CHECKPOINT=fp4-local`, fetches only `nvidia/Qwen3.8-Flash-Next-FP4-Local@b9ce18a6` (~102 GB). `exit 0` last.
 - `tools/serve.sh`: maps this recipe's settings to `hibana serve flashnext` flags and `HIBANA_*`.
 - `tools/health.sh`: the hibana healthcheck. 200 is healthy; on 503 (Hibana's engine failed, or it is draining) it
   sends SIGTERM to PID 1, then SIGKILL a minute later, so the container exits and `RESTART=unless-stopped` can act.
@@ -31,6 +31,7 @@ Hibana's `fast` profile with `TUNING=v1.1` as the default.
     attention, 3-bit GEMM geometry), route renormalization, prefill warmup. The patch header lists which parts are
     opt-in; `tools/serve.sh` turns them on when `TUNING=v1.1` (default) and `PROFILE=fast`. It also sets `HIBANA_QSA_PREFILL_BACKEND=auto` there.
 - Patch 0005 guides long-context MTP draft attention with the target model's verify-time sparse attention page selection. `TUNING=v1.1*` enables it by default at attention layer 43, with 14,336 recent pages plus 2,048 selected distant pages after 65,536 tokens. It is draft-only, disabled for image requests and budget speculation, and exact acceptance remains byte-identical on the fixed prompt set.
+- Patch 0017 adds auto-detecting loader and kernel support for `nvidia/Qwen3.8-Flash-Next-FP4-Local@b9ce18a6` (`CHECKPOINT=fp4-local`, `PROFILE=exact`, TP=1): runtime NVFP4-CSF scale decode into one shared 150 MiB scratch (`HIBANA_CSF_RUNTIME_DECODE`), native MXFP8 trunk linear with small-M CUDA GEMV + FlashInfer cuDNN dispatch, paired NVFP4 PLE reads + Triton dequantizer, native W4A16_NVFP4 MTP experts, quantized MXFP8/NVFP4 vision tower (0.30 GiB), and nested-shard `spec_budget`. Default `CHECKPOINT=radixark` paths are unchanged.
 - `TUNING=v1.1` uses Hibana's top-3 acceptance rule at temperature 0 (`HIBANA_ACCEPT_DEFAULT=3:2.0`) and
   `accept_soft` 0.35 when sampling. `TUNING=v1.1-exact` is the same stack with exact acceptance (`exact`, 0.0).
 - `TUNING=stock` reproduces v1.0.0 behavior (Hibana `fast`, `accept_soft` 0.5, stock MTP head, DRAFT_VOCAB 131072).
@@ -51,9 +52,10 @@ tools/check.py                   # all ok, including "image input"
   (torch 2.13.0+cu130, flashinfer 0.6.17, triton 3.7.1, b12x 1.5.0). Patches 0001-0010 apply to this commit only, in order.
 - Base image `nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d`,
   uv `ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0`.
-- Image tag `hibana-flashnext-vision:d474b74d-v13`: bump `-vN` with every Dockerfile or patch change.
+- Image tag `hibana-flashnext-vision:d474b74d-v21`: bump `-vN` with every Dockerfile or patch change.
 - Weights, pinned in Hibana's source (`hibana/model/flashnext/config.py`), not here:
   `RadixArk/Qwen3.8-Flash-Next-NVFP4@7b719225242aacd3dbd3f9407468c2ee9a9d2594` (includes the vision tower weights),
+  `nvidia/Qwen3.8-Flash-Next-FP4-Local@b9ce18a6887e18c089fdea8509a33e63429a3300` (opt-in via `CHECKPOINT=fp4-local`),
   `yemara/Qwen3.8-Flash-Next-NVFP4-sharar-w3-qad@5c4c62a62853caebea8cedda7fbed952efa1effe`,
   this recipe's distilled MTP draft head (SHA-256 pinned in `tools/download.sh`),
   DFlash2 `incoai/Qwen3.8-Flash-Next-DFlash2@a22a1744e85c17364dcc54a6a420af7135d4c7f6`.
