@@ -33,15 +33,22 @@ done
 # TUNING=v1.1 (default, PROFILE=fast only): the distilled MTP draft head, the repetition guard with its late </think>
 # ramp, and the GB10 kernel and routing settings from patch 0004, with lightly relaxed speculative acceptance (Hibana's
 # top-3 rule at temperature 0, accept_soft 0.35 when sampling; v1.0.0 used 0.5). TUNING=v1.1-exact is the same stack
-# with exact acceptance: output follows the served model exactly, slower at temperature 0. TUNING=stock serves
-# Hibana's own `fast` settings, the v1.0.0 behavior. Values already set in the environment win.
+# with exact acceptance: output follows the served model exactly, slower at temperature 0. TUNING=exact-tuned
+# (PROFILE=exact only) enables Hibana's lossless exact-profile speedups: GPU-resident acceptance, sampled MTP drafts,
+# QSA-guided long-context drafting, and exact adaptive depth (up to 8 at batch 1, capped at 2:5,4:4 so unbudgeted exact
+# MoE verification stays fast at 4 streams). TUNING=stock serves Hibana's own profile defaults. Env overrides win.
 tuning=${TUNING:-v1.1}
 case $tuning in
   v1.1) accept=(HIBANA_ACCEPT_DEFAULT=3:2.0 HIBANA_ACCEPT_SOFT=0.35 HIBANA_ACCEPT_SOFT_GATE=3:2.0) ;;
   v1.1-exact) accept=(HIBANA_ACCEPT_DEFAULT=exact HIBANA_ACCEPT_SOFT=0.0 HIBANA_ACCEPT_SOFT_GATE=off) ;;
+  exact-tuned) ;;
   stock) ;;
-  *) echo "TUNING must be v1.1, v1.1-exact or stock (got $tuning)" >&2; exit 2 ;;
+  *) echo "TUNING must be v1.1, v1.1-exact, exact-tuned or stock (got $tuning)" >&2; exit 2 ;;
 esac
+if [[ $tuning == exact-tuned && $profile != exact ]]; then
+  echo "TUNING=exact-tuned is for PROFILE=exact only (got PROFILE=$profile)" >&2
+  exit 2
+fi
 if [[ $profile == fast && $tuning == v1.1* ]]; then
   head_dir=${HIBANA_RESULTS:-/data}/w3-checkpoints
   for f in mtp-t35-overlap-body.pt mtp-t35-overlap-w3exp.pt; do
@@ -69,9 +76,33 @@ if [[ $profile == fast && $tuning == v1.1* ]]; then
     [[ -n ${!name:-} ]] || export "$kv"
   done
 fi
-# Draft vocabulary shortlist: 98,304 rows for the distilled head (v1.1), 131,072 for the stock head (v1.0.0).
+if [[ $profile == exact && $tuning == exact-tuned ]]; then
+  exact_tuned=(
+    HIBANA_ACCEPT_DEFAULT=exact HIBANA_ACCEPT_SOFT=0.0 HIBANA_ACCEPT_SOFT_GATE=off
+    HIBANA_DEVICE_ACCEPT=1
+  )
+  if [[ $proposer == mtp ]]; then
+    exact_tuned+=(
+      HIBANA_MTP_SAMPLE=1
+      HIBANA_SPEC=8 HIBANA_SPEC_STEP_COST=0.14 HIBANA_SPEC_DEPTHS=2:5,4:4
+      HIBANA_MTP_QSA_GUIDE=1 HIBANA_QSA_GUIDE_LAYER=43
+      HIBANA_MTP_QSA_GUIDE_LOCAL=14336 HIBANA_MTP_QSA_GUIDE_WIDTH=2048 HIBANA_MTP_QSA_GUIDE_MIN_CONTEXT=65536
+    )
+  fi
+  for kv in "${exact_tuned[@]}"; do
+    name=${kv%%=*}
+    [[ -n ${!name:-} ]] || export "$kv"
+  done
+fi
+# Draft vocabulary shortlist: 98,304 rows for the distilled head (v1.1), 0 (full vocab) for exact-tuned, 131,072 stock.
 if [[ -z ${HIBANA_DRAFT_VOCAB:-} ]]; then
-  [[ $tuning == v1.1* ]] && export HIBANA_DRAFT_VOCAB=98304 || export HIBANA_DRAFT_VOCAB=131072
+  if [[ $tuning == v1.1* ]]; then
+    export HIBANA_DRAFT_VOCAB=98304
+  elif [[ $tuning == exact-tuned ]]; then
+    export HIBANA_DRAFT_VOCAB=0
+  else
+    export HIBANA_DRAFT_VOCAB=131072
+  fi
 fi
 
 args=(
